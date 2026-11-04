@@ -97,8 +97,10 @@ article {
     padding: 0 0.25em;
     scroll-margin-top: var(--of-article-top-margin);
 
-    /* Restrict images so they fit in the article */
-    img {
+    /* Restrict images, including embedded ones, so they fit in the article */
+    img,
+    svg.of-image,
+    svg:has(> image) {
         height: auto;
         max-width: 100%;
     }

@@ -1,0 +1,21 @@
+md2html: true
+html2md: true
+markdown:
+ > | Food        | Method                                                       |
+ > | ----------- | ------------------------------------------------------------ |
+ > | Green beans | [[pressure-canning|Pressure canner]]                         |
+ > | Jam         | [[Home Canning]]                                             |
+ > | Salsa       | [[home-canning|Water bath]] or [[pressure-canning|pressure]] |
+html:
+ >
+ > <table>
+ > <thead>
+ > <tr><th align="left">Food</th><th align="left">Method</th></tr>
+ > </thead>
+ > <tbody>
+ > <tr><td align="left">Green beans</td><td align="left"><a href="#pressure-canning">Pressure canner</a></td></tr>
+ > <tr><td align="left">Jam</td><td align="left"><a href="#home-canning">Home Canning</a></td></tr>
+ > <tr><td align="left">Salsa</td><td align="left"><a href="#home-canning">Water bath</a> or <a href="#pressure-canning">pressure</a></td></tr>
+ > </tbody>
+ > </table>
+ >
