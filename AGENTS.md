@@ -65,3 +65,22 @@ The focus is to have **minimal code** in `omniflux.js` (not minified source, but
 3. If introducing a new approach, prefer the one with fewer JS tokens when tradeoffs are otherwise equal.
 4. Keep comments concise and only where they add real value.
 5. When uncertain about intent that changes behavior, ask before broad changes.
+
+## Round-Trip Verification Tool
+
+`scripts/verify-roundtrip.mjs` checks that every page in any OmniFlux wiki file survives HTML → Markdown → HTML using the wiki's own editor in headless Chromium, the same path a person editing a page takes. Use it after changing the converters, and before handing over any wiki whose pages were generated or hand-edited outside the editor.
+
+```sh
+node scripts/verify-roundtrip.mjs path/to/wiki.html            # all pages
+node scripts/verify-roundtrip.mjs path/to/wiki.html index faq  # selected pages ("index" = the index page)
+npm run verify -- path/to/wiki.html
+```
+
+For each article it records the HTML, opens the editor and reads the Markdown, applies it, records the HTML again, reopens the editor, and cancels. A page passes when both the HTML and the Markdown are unchanged. Failures print the first differing line. Nothing is written to disk. The exit code is non-zero on any failure or page JavaScript error. It needs Playwright's Chromium (`npx playwright install chromium`) and falls back to the `playwright` package if `@playwright/test` isn't installed.
+
+Known pitfalls it catches:
+
+- Non-breaking spaces become plain spaces. Word joiners (U+2060) survive.
+- Arbitrary HTML that isn't a custom element (such as `<span>` or `<div>`) is dropped. Custom elements such as `<raw-html>` survive, including `<script>` and `<style>` inside them.
+- Not caught (the result is stable, just wrong): transcluding a selector that targets a table's contents, like `data-of-transclude="#page table"`, into `<raw-html>` copies only the table's inner rows, and the browser strips them to plain text. Transclude a page whose entire content is the table (`#page`), and check the rendered output, not just the round-trip.
+- Uploaded images (including SVG) round-trip through `![alt](#file.svg)` references, as long as the image page exists before the page that references it is applied.
