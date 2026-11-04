@@ -2,7 +2,7 @@
 
 OmniFlux is a self-contained wiki that runs from a single HTML file. It is designed to be simple, fast, and easy to deploy anywhere you can host or open an HTML file, without setting up a backend or database.
 
-[DEMO: See it in action!](https://fidian.github.io/omniflux/)
+[DEMO: See it in action!](https://omniflux.wiki/)
 
 
 ## Features
@@ -33,7 +33,7 @@ If you need a larger ecosystem or more customization, consider these:
 * [TiddlyWiki](https://tiddlywiki.com/) - A more feature-rich single-page wiki with a plugin system and extensive customization options.
 * [Feather Wiki](https://feather.wiki/) - A minimalist single-page wiki that focuses on simplicity and ease of use, but with fewer features than TiddlyWiki.
 
-There is also a [page on the wiki](https://fidian.github.io/omniflux/#fair-comparison) that shows a fair comparison between OmniFlux and several other projects in the same space.
+There is also a [page on the wiki](https://omniflux.wiki/#fair-comparison) that shows a fair comparison between OmniFlux and several other projects in the same space.
 
 
 ## How Did This Come About?

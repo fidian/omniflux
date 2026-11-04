@@ -289,7 +289,7 @@ const autoputAction = async () => {
 
 /**
  * For rules and rule processing, see
- * https://fidian.github.io/omniflux/#rule-processing
+ * https://omniflux.wiki/#rule-processing
  * @template T
  * @type {(str: string, rules: Md2HtmlRuleSet, preserve?: boolean) => RecursiveContent}
  */
@@ -623,7 +623,8 @@ const blockRules = [
                     .trim()
                     .slice(1, -1)
                     .trim()
-                    .split(/ *\| */);
+                    // Skip the | in [[page|label]] links
+                    .split(/ *\|(?![^[]*\]\]) */);
             const lines = all.trim().split("\n");
             const alignments = splitter(lines[1]).map((align) =>
                 align.endsWith(":")

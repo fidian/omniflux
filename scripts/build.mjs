@@ -7,6 +7,7 @@ import { JSDOM, VirtualConsole } from "jsdom";
 
 const noJekyllFile = "dist/.nojekyll";
 const octocatFile = "dist/octocat.svg";
+const siteUrl = "https://omniflux.wiki/";
 const virtualConsole = new VirtualConsole();
 virtualConsole.forwardTo(console, { jsdomErrors: "none" });
 
@@ -62,14 +63,11 @@ async function analyzeFile(filename) {
 
 async function sitemap() {
     const pageIds = (await getPageIds())
-        .map(
-            (id) =>
-                `<url><loc>https://fidian.github.com/omniflux/#${id}</loc></url>`
-        )
+        .map((id) => `<url><loc>${siteUrl}#${id}</loc></url>`)
         .join("\n");
     return `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-<url><loc>https://fidian.github.com/omniflux/</loc></url>
+<url><loc>${siteUrl}</loc></url>
 ${pageIds}
 </urlset>`;
 }
@@ -113,6 +111,7 @@ async function main() {
     await buildFile("index.html");
     await buildFile("minified/index.html", true);
     await writeFileToDist(".nojekyll", "");
+    await writeFileToDist("CNAME", new URL(siteUrl).hostname);
     const pageIds = await getPageIds();
 
     for (const pageId of pageIds) {
@@ -137,7 +136,7 @@ async function main() {
     );
     await writeFileToDist(
         "robots.txt",
-        "User-agent: *\nAllow: /\nSitemap: https://fidian.github.com/omniflux/sitemap.xml"
+        `User-agent: *\nAllow: /\nSitemap: ${siteUrl}sitemap.xml`
     );
     await writeFileToDist("sitemap.xml", await sitemap());
     await writeFileToDist("sitemap.html", sitemapHtml(pageIds));
