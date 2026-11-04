@@ -8,8 +8,9 @@ async function expectShortcutToDownload(page: Page, shortcut: string) {
     await page.keyboard.press(shortcut);
     const download = await downloadPromise;
 
+    // WebKit replaces the space with an underscore in downloaded filenames.
     expect(download.suggestedFilename()).toMatch(
-        /^OmniFlux Wiki-\d{8}-\d{6}\.html$/
+        /^OmniFlux[ _]Wiki-\d{8}-\d{6}\.html$/
     );
 }
 
