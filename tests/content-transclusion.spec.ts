@@ -89,9 +89,20 @@ test("An attribute copy follows its source and keeps its own content", async ({
     await expect(link).toHaveText("Read the license");
 });
 
-test("Uploading favicon.png sets the wiki's icon", async ({ page }) => {
-    await goto(page);
+test("The wiki's icon comes from the page whose ID starts with favicon.", async ({
+    page
+}) => {
+    // The documentation ships with favicon.svg
+    await goto(page, "favicon.svg");
     const icon = page.locator("head > link[rel=icon]");
+    await expect(icon).toHaveAttribute("href", /^data:image\/svg\+xml;/);
+
+    // Renaming the page so it no longer starts with "favicon." removes it
+    await openSidebar(page);
+    await openSidebarSection(page, ".of-change-id");
+    page.once("dialog", (dialog) => dialog.accept("logo.svg"));
+    await page.locator(".of-change-id").click();
+    await expect(page.locator('article[id="logo.svg"]')).toHaveCount(1);
     await expect(icon).not.toHaveAttribute("href");
 
     // 1x1 PNG
@@ -115,12 +126,4 @@ test("Uploading favicon.png sets the wiki's icon", async ({ page }) => {
     expect(await savedWiki(page)).toMatch(
         /<link rel="icon" data-of-transclude="\[id\^='favicon\.'\] \[href\^='data:image'\]@href" href="data:image\/png;/
     );
-
-    // Renaming the page so it no longer starts with "favicon." removes it
-    await openSidebar(page);
-    await openSidebarSection(page, ".of-change-id");
-    page.once("dialog", (dialog) => dialog.accept("logo.png"));
-    await page.locator(".of-change-id").click();
-    await expect(page.locator('article[id="logo.png"]')).toHaveCount(1);
-    await expect(icon).not.toHaveAttribute("href");
 });
