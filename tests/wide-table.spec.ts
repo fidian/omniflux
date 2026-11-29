@@ -51,10 +51,12 @@ async function layout(page: Page, width: number, ...columns: number[]) {
 }
 
 test("wide table grows past the article margins", async ({ page }) => {
+    // Six columns fit beside the docked sidebar even in wide fonts such as
+    // DejaVu Sans, the default on some Linux systems
     const { pageWidth, pageScrolls, sidebarRight, text, tables } = await layout(
         page,
         1900,
-        7
+        6
     );
     const [wide] = tables;
 
