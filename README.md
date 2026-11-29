@@ -14,6 +14,8 @@ OmniFlux is a self-contained wiki that runs from a single HTML file. It is desig
 * Save to a server with WebDAV or HTTP `PUT` when your host supports it.
 * Search, backlinks, broken-link detection, and a generated page index are built in.
 * Uploaded files and images can be embedded directly in the wiki.
+* Upload an image named `favicon.png`, `favicon.svg`, or `favicon.ico` to set the wiki's icon.
+* Content transclusion copies a page, or a single attribute such as a link's address, into other places.
 * CSS-based routing lets the wiki be browsed without JavaScript.
 * Light and dark themes follow the operating system setting automatically.
 

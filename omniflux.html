@@ -1,4 +1,4 @@
-<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content"><meta name="version" content="2026.11.04"><meta name="application-name" content="OmniFlux Wiki"><meta name="build-time" content="2026-11-04T20:10:23.853Z"><title>OmniFlux Wiki</title></head><body class=""><div class="of-articles"><article class="index">
+<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content"><meta name="version" content="2026.11.29"><meta name="application-name" content="OmniFlux Wiki"><meta name="build-time" content="2026-11-29T15:46:37.945Z"><title>OmniFlux Wiki</title><link rel="icon" data-of-transclude="[id^='favicon.'] [href^='data:image']@href"></head><body class=""><div class="of-articles"><article class="index">
 <h1>OmniFlux - Single-Page Wiki</h1>
 
 <p>You're looking at a complete, self-contained wiki. This one file can be downloaded, edited with Markdown, and saved again. It even supports autosaving when content changes. Try it now by pressing the "Edit" button in the upper right. <a href="#markdown-syntax">Learn about supported Markdown.</a></p>
@@ -46,6 +46,7 @@
 <li>Detection of broken internal links. When there are none, the sidebar item is removed.</li>
 <li>The JavaScript has TypeScript annotations to provide information to intelligent editors.</li>
 <li>Binary and text files can be uploaded to and downloaded from the wiki.</li>
+<li>Upload <code>favicon.png</code> to give the wiki an icon. See <a href="#content-transclusion">Content Transclusion</a>.</li>
 <li>Advanced <a href="#paste-support">paste support</a> for HTML and links.</li>
 <li>Image support - these can be files that are external to the wiki or uploaded and used within the wiki, like this <a href="#solar-flare.jpg">solar-flare.jpg</a>.</li>
 </ul>
@@ -406,6 +407,7 @@ Use <code>&gt; &gt; </code> (or more) at the beginning of the line.</p>
 <p>Is your version a little stale or missing some features? <a href="#upgrading">Learn how to upgrade!</a></p>
 
 <ul>
+<li><b>2026-11-29</b> - Upload an image named <code>favicon.png</code>, <code>favicon.svg</code>, or <code>favicon.ico</code> to set the wiki's icon. <a href="#content-transclusion">Content transclusion</a> can copy a single attribute with <code>selector@attribute</code>.</li>
 <li><b>2026-11-28</b> - Canceling an edit no longer empties <a href="#content-transclusion">transcluded content</a> on the page. Saving after a cancel used to write those copies out blank.</li>
 <li><b>2026-11-04</b> - Uploaded images now shrink to fit narrow screens. Labeled wiki links like <code>[[page|label]]</code> work inside table cells.</li>
 <li><b>2026-10-27</b> - The documentation site moved to <a href="https://omniflux.wiki/" target="_blank" rel="noopener noreferrer">omniflux.wiki</a>.</li>
@@ -1019,6 +1021,26 @@ This content is sent to the custom element.
 &lt;/tbody&gt;&lt;/table&gt;
 &lt;/raw-html&gt;
 </code></pre>
+
+
+<h2>Copying an Attribute</h2>
+
+<p>End the selector with <code>@</code> and an attribute name to copy only that attribute. The element keeps its own content. When nothing matches, or the match doesn't have the attribute, the attribute is removed. The text of the link below is written on this page, but its address comes from the link on the <a href="#license-information">License Information</a> page.</p>
+
+<raw-html><a data-of-transclude="#license-information a@href" target="_blank" rel="noopener noreferrer" href="https://github.com/fidian/omniflux/blob/master/LICENSE.md">Read the license</a></raw-html>
+
+<pre><code>&lt;raw-html&gt;&lt;a data-of-transclude="#license-information a@href" target="_blank" rel="noopener noreferrer"&gt;Read the license&lt;/a&gt;&lt;/raw-html&gt;
+</code></pre>
+
+
+<h2>Favicon</h2>
+
+<p>The wiki's icon, shown on browser tabs and bookmarks, uses an attribute copy. Upload an image named <code>favicon.png</code>, <code>favicon.svg</code>, or <code>favicon.ico</code>, or change an uploaded image's page ID so it starts with <code>favicon.</code>, and it becomes the icon. Delete the page or change its ID to go back to the browser's default. This link is in the wiki's <code>&lt;head&gt;</code>:</p>
+
+<pre><code>&lt;link rel="icon" data-of-transclude="[id^='favicon.'] [href^='data:image']@href"&gt;
+</code></pre>
+
+<p>The icon is saved in the wiki file, so it shows without JavaScript, and upgrading keeps it because it's an ordinary page. Page IDs of uploaded files contain a period, which a selector like <code>#favicon.png</code> reads as a class. Select those pages with <code>[id='favicon.png']</code> or <code>#favicon\.png</code>.</p>
 </article><article id="license-information">
 <p>OmniFlux is licensed under the <a href="https://github.com/fidian/omniflux/blob/master/LICENSE.md" target="_blank" rel="noopener noreferrer">MIT License</a>.</p>
 </article><article id="keybindings">

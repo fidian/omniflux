@@ -922,6 +922,29 @@ const html2MdConversions = [
 ];
 
 /**
+ * Fill elements that have data-of-transclude. "selector" copies the source's
+ * HTML and "selector@attr" copies one attribute, removing it when the source
+ * lacks it. Clearing empties whichever one is copied.
+ * @type {(root?: HTMLElement, clear?: boolean) => void}
+ */
+const transclude = (root, clear) =>
+    querySelectorAll("[data-of-transclude]", root).forEach((el) => {
+        const [selector, attr] = /** @type {string} */ (
+            el.dataset.ofTransclude
+        ).split("@");
+        const source = clear ? null : querySelector(selector);
+
+        if (attr) {
+            const value = source?.getAttribute(attr);
+            value == null
+                ? el.removeAttribute(attr)
+                : el.setAttribute(attr, value);
+        } else {
+            el.innerHTML = source?.innerHTML || "";
+        }
+    });
+
+/**
  * Convert HTML back to Markdown.
  * When inBlock is truthy, trim the markdown.
  * @type {(el: HTMLElement, inBlock?: boolean) => string}
@@ -931,9 +954,7 @@ const html2Md = (el, inBlock) => {
     let md = "";
 
     // Clear transcluded content to prevent confusion when editing
-    querySelectorAll("[data-of-transclude]", el).forEach(
-        (x) => (x.innerHTML = "")
-    );
+    transclude(el, true);
     const treeWalker = doc.createTreeWalker(
         el,
         NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT
@@ -1102,14 +1123,7 @@ const updateBrokenLinks = () => {
 
 // Update everything after content is changed and saved.
 const solidifyState = () => {
-    // Copy HTML from elements, whose query selectors are in the
-    // "data-of-transclude" attribute, to the elements with the
-    // data-of-transclude attributes.
-    querySelectorAll("[data-of-transclude]").forEach((el) => {
-        el.innerHTML =
-            querySelector(/** @type {string} */ (el.dataset.ofTransclude))
-                ?.innerHTML || "";
-    });
+    transclude();
     querySelector(".of-index").innerHTML = md2Html(
         [...querySelectorAll("article")]
             .map(
