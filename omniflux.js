@@ -998,7 +998,11 @@ const editPage = () => {
     hashEl.textContent = "#" + currentId;
 
     if (currentArticleEl) {
-        let v = html2Md(currentArticleEl, true);
+        // Convert a copy because html2Md clears transclusions
+        let v = html2Md(
+            /** @type {HTMLElement} */ (currentArticleEl.cloneNode(true)),
+            true
+        );
 
         // position cursor after the content that is above the viewport
         const div = dom("div");
