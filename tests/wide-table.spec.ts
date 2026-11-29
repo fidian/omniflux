@@ -35,8 +35,12 @@ async function layout(page: Page, width: number, ...columns: number[]) {
         };
         const root = document.documentElement;
 
+        // Right edge of the sidebar, 0 when it is slid away off the screen
+        const sidebar = document.querySelector(".of-sidebar-wrap")!;
+
         return {
             pageWidth: root.clientWidth,
+            sidebarRight: Math.max(0, sidebar.getBoundingClientRect().right),
             pageScrolls: root.scrollWidth > root.clientWidth,
             text: box(document.querySelector("article.index p")!),
             tables: [...document.querySelectorAll("article.index table")].map(
@@ -47,7 +51,7 @@ async function layout(page: Page, width: number, ...columns: number[]) {
 }
 
 test("wide table grows past the article margins", async ({ page }) => {
-    const { pageWidth, pageScrolls, text, tables } = await layout(
+    const { pageWidth, pageScrolls, sidebarRight, text, tables } = await layout(
         page,
         1900,
         7
@@ -56,7 +60,9 @@ test("wide table grows past the article margins", async ({ page }) => {
 
     expect(wide.left).toBeLessThan(text.left);
     expect(wide.right).toBeGreaterThan(text.right);
-    expect(wide.left).toBeGreaterThan(0);
+    // Stays clear of the sidebar, which is docked at this width
+    expect(sidebarRight).toBeGreaterThan(0);
+    expect(wide.left).toBeGreaterThan(sidebarRight);
     expect(wide.right).toBeLessThan(pageWidth);
     expect(wide.scrolls).toBe(false);
     expect(pageScrolls).toBe(false);
@@ -68,7 +74,7 @@ test("wide table grows past the article margins", async ({ page }) => {
 test("table wider than the window scrolls inside the window", async ({
     page
 }) => {
-    const { pageWidth, pageScrolls, text, tables } = await layout(
+    const { pageWidth, pageScrolls, sidebarRight, text, tables } = await layout(
         page,
         1900,
         40
@@ -76,7 +82,7 @@ test("table wider than the window scrolls inside the window", async ({
     const [huge] = tables;
 
     expect(huge.left).toBeLessThan(text.left);
-    expect(huge.left).toBeGreaterThan(0);
+    expect(huge.left).toBeGreaterThan(sidebarRight);
     expect(huge.right).toBeLessThan(pageWidth);
     expect(huge.scrolls).toBe(true);
     expect(pageScrolls).toBe(false);

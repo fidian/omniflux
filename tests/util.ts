@@ -13,13 +13,15 @@ export function goto(page: Page, fragment?: string) {
 
 /**
  * Ensures the sidebar panel is slid open. Uses the hamburger label rather
- * than Escape so it works regardless of whether the editor is open.
+ * than Escape so it works regardless of whether the editor is open. On wide
+ * screens the sidebar is docked and always shown, so there is no handle.
  */
 export async function openSidebar(page: Page) {
+    const handle = page.locator("label[for='of-sidebar-toggle']");
     const toggle = page.locator("#of-sidebar-toggle");
 
-    if (!(await toggle.isChecked())) {
-        await page.locator("label[for='of-sidebar-toggle']").click();
+    if ((await handle.isVisible()) && !(await toggle.isChecked())) {
+        await handle.click();
         await expect(toggle).toBeChecked();
     }
 }

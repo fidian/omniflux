@@ -527,3 +527,48 @@ article > table {
     translate: -50%;
     width: min-content;
 }
+
+/* On wide screens, dock the sidebar beside the articles instead of sliding it
+ * over them. It sizes itself to its content up to a cap, and the lists of page
+ * titles wrap instead of widening it. */
+@media screen and (min-width: 75em) {
+    body {
+        display: grid;
+        grid-template-columns: fit-content(20em) minmax(0, 1fr);
+    }
+
+    .of-articles {
+        /* Lets wide tables measure the article column instead of the window */
+        container-type: inline-size;
+        grid-area: 1 / 2;
+    }
+
+    .of-sidebar {
+        grid-area: 1 / 1;
+        height: calc(100vh - var(--of-toolbar-height));
+        margin-top: var(--of-toolbar-height);
+        position: sticky;
+        top: var(--of-toolbar-height);
+        transform: none;
+    }
+
+    .of-sidebar-wrap {
+        max-width: none;
+    }
+
+    .of-sidebar-handle {
+        display: none;
+    }
+
+    .of-index,
+    .of-search-results,
+    .of-backlinks,
+    .of-broken {
+        min-width: 100%;
+        width: 0;
+    }
+
+    article > table {
+        max-width: calc(100cqw - 2em);
+    }
+}
