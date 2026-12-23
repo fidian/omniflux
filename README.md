@@ -12,6 +12,7 @@ OmniFlux is a self-contained wiki that runs from a single HTML file. It is desig
 * Write pages in Markdown, including task lists, tables, wiki links, images, code fences, and email or URL autolinks.
 * Save locally by downloading the current wiki, with optional browser File System Access API autosave when supported.
 * Save to a server with WebDAV or HTTP `PUT` when your host supports it.
+* Get asked before a save replaces changes made in another tab, program, or device, when the server or browser can tell.
 * Get a warning before leaving with unsaved changes or dropping an edit that was not applied.
 * Search, backlinks, broken-link detection, and a generated page index are built in.
 * On wide screens the sidebar stays open beside the page; on narrow screens it slides out from a menu button.

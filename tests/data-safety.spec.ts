@@ -524,7 +524,7 @@ test.describe("Pasted HTML", () => {
         test.slow();
         await goto(page, "pasted");
         const problems = await page.evaluate(
-            (pieces) => {
+            async (pieces) => {
                 let seed = 42;
                 const random = (max: number) =>
                     (seed = (seed * 48271) % 2147483647) % max;
@@ -569,7 +569,7 @@ test.describe("Pasted HTML", () => {
                 // Capture what the wiki saves
                 let saved = "";
                 window.fetch = async (_url, options) => {
-                    saved = String(options?.body);
+                    if (options?.body) saved = String(options.body);
                     return new Response("");
                 };
                 const problems = [];
@@ -594,7 +594,13 @@ test.describe("Pasted HTML", () => {
                             .filter(isUnsafe)
                             .map((el) => el.outerHTML);
                         if (i % 20 === 0) {
+                            saved = "";
                             click(".of-put");
+                            // Uploading checks the server first
+                            while (!saved)
+                                await new Promise((resolve) =>
+                                    setTimeout(resolve)
+                                );
                             const loaded = new DOMParser()
                                 .parseFromString(saved, "text/html")
                                 .getElementById("pasted")!;

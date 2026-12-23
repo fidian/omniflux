@@ -8,8 +8,8 @@ let currentId = ""; // Current page ID, derived from URL hash
 /** @type {HTMLElement | undefined} */
 let currentArticleEl; // Current page's article element
 let editing = false; // Whether the editor is open or not
-/** @type {FileSystemFileHandle | null | void} */
-let autosaveFileHandle = null; // If truthy, autosave is enabled
+/** @type {{ handle: FileSystemFileHandle, content: string } | null} */
+let autosaveFile = null; // The file and what it should contain. If truthy, autosave is enabled
 let autoput = false; // If truthy, WebDAV-based autosave is enabled
 /** @type {ReturnType<typeof setTimeout>} */
 let saveTimeout; // For showing the "saved" message
@@ -18,6 +18,12 @@ let searchTimeout; // For debounce
 let webdav = false; // Whether WebDAV is available for saving
 let initialMarkdown = ""; // Editor content before any changes are made
 let revision = 0; // Counts changes, to detect any made during a save
+/** @type {Promise<any>} */
+let saving = Promise.resolve(); // Settles when all requested saves are done
+/** @type {Set<() => Promise<void>>} */
+const waitingSaves = new Set(); // Saves that have not started
+let serverVersion = ""; // What the server had when last loaded or saved here
+let loadedTime = Date.parse(document.lastModified); // From the server, if sent
 
 /**
  * Minification variables and functions
@@ -232,64 +238,154 @@ const saveDone = (savedRevision) => {
 };
 
 /**
+ * Run saves one at a time, so an older copy can't finish last. A save that is
+ * still waiting will include the newest content and isn't added again.
+ * @type {(save: () => Promise<void>) => void}
+ */
+const queueSave = (save) => {
+    if (!waitingSaves.has(save)) {
+        waitingSaves.add(save);
+        saving = saving.then(() => {
+            // Canceling an overwrite also cancels the waiting save
+            if (waitingSaves.delete(save)) {
+                return save();
+            }
+        });
+    }
+};
+
+/** @type {(where: string) => boolean} */
+const confirmOverwrite = (where) =>
+    confirm(
+        `The wiki ${where} was changed somewhere else. Overwrite those changes?\n\nCancel keeps your edits on this page without saving them.`
+    );
+
+const stopAutosave = () => {
+    autosaveFile = null;
+    setFlag("autosave");
+};
+
+const stopAutoput = () => {
+    autoput = false;
+    setFlag("autoput");
+};
+
+/**
  * Triggered when autosaving locally and a change was made.
  * @type {() => Promise<void>}
  */
 const autosaveAction = async () => {
-    if (!autosaveFileHandle) {
-        autosaveFileHandle = await win
-            .showSaveFilePicker({
-                suggestedName: suggestedFilename()
-            })
-            .catch(() => {});
-    }
+    const file = autosaveFile;
 
-    if (autosaveFileHandle) {
-        setFlag("autosave", true);
-        try {
-            const writable = await autosaveFileHandle.createWritable();
-            const savedRevision = revision;
-            await writable.write(wikiContent());
-            await writable.close();
-            saveDone(savedRevision);
-        } catch (err) {
-            autosaveFileHandle = null;
-            setFlag("autosave");
-            console.error("Autosave failed:", err);
+    if (!file) return;
 
+    try {
+        const writable = await file.handle.createWritable();
+        const savedRevision = revision;
+        const blob = new Blob([wikiContent()]);
+        await writable.write(blob);
+
+        // The file is not touched until close(), so check it just before that
+        if (
+            (await (await file.handle.getFile()).text()) !== file.content &&
+            !confirmOverwrite("file")
+        ) {
+            waitingSaves.delete(autosaveAction);
+            stopAutosave();
+            await writable.abort();
+            return;
+        }
+
+        await writable.close();
+        file.content = await blob.text();
+        saveDone(savedRevision);
+    } catch (err) {
+        console.error("Autosave failed:", err);
+
+        // A waiting save tries again and reports any problem
+        if (!waitingSaves.has(autosaveAction)) {
+            stopAutosave();
             alert("Autosave failed. Check the console for details.");
         }
     }
 };
 
+/**
+ * Get the version of the wiki on the server, which is blank when the server
+ * does not tell. The first one found is remembered as the version loaded here
+ * unless it is newer than this page.
+ * @type {() => Promise<{ version: string, etag: string }>}
+ */
+const checkServer = async () => {
+    const { ok, headers } = await fetch(pathname, {
+        method: "HEAD",
+        cache: "no-store",
+        signal: AbortSignal.timeout(1e4) // Don't hold up saving
+    }).catch((err) => {
+        if (serverVersion) throw err;
+
+        return Response.error();
+    });
+    const etag = (ok && headers.get("ETag")) || "";
+    const modified = (ok && headers.get("Last-Modified")) || "";
+    // Apache marks the ETag of a new file as weak, but only for a second
+    const version = etag.replace("W/", "") || modified;
+    serverVersion ||= Date.parse(modified) > loadedTime ? "newer" : version;
+
+    return { version, etag };
+};
+
 const autoputAction = async () => {
-    /** @type {(msg: any) => void} */
-    const fail = (msg) => {
-        autoput = false;
-        setFlag("autoput");
-        console.error("WebDAV PUT failed:", msg);
-
-        alert("WebDAV PUT failed. Check the console for details.");
-    };
-
-    const savedRevision = revision;
-
     try {
-        const response = await fetch(pathname, {
-            method: "PUT",
-            body: wikiContent(),
-            headers: {
-                "Content-Type": "text/html"
-            }
-        });
+        let response;
 
-        if (response.ok) {
-            saveDone(savedRevision);
-        } else {
-            fail(await response.text());
+        // If the server refuses a conditional request, check for changes again
+        // and try once without the condition.
+        for (const conditional of [true, false]) {
+            const { version, etag } = await checkServer();
+
+            if (
+                version !== serverVersion &&
+                !confirmOverwrite("on the server")
+            ) {
+                waitingSaves.delete(autoputAction);
+                stopAutoput();
+                return;
+            }
+
+            serverVersion = version;
+            // Weak ETags never match
+            const ifMatch = conditional && etag[0] === '"';
+            const savedRevision = revision;
+            response = await fetch(pathname, {
+                method: "PUT",
+                body: wikiContent(),
+                headers: {
+                    "Content-Type": "text/html",
+                    ...(ifMatch && { "If-Match": etag })
+                }
+            });
+
+            if (response.ok) {
+                serverVersion = "";
+                loadedTime = NaN;
+                await checkServer();
+                saveDone(savedRevision);
+                return;
+            }
+
+            if (!ifMatch) break;
         }
+
+        throw await response?.text();
     } catch (err) {
-        fail(err);
+        console.error("WebDAV PUT failed:", err);
+
+        // A waiting save tries again and reports any problem
+        if (!waitingSaves.has(autoputAction)) {
+            stopAutoput();
+            alert("WebDAV PUT failed. Check the console for details.");
+        }
     }
 };
 
@@ -1477,12 +1573,12 @@ const solidifyState = () => {
     setFlag("dirty", true);
     revision += 1;
 
-    if (autosaveFileHandle) {
-        autosaveAction();
+    if (autosaveFile) {
+        queueSave(autosaveAction);
     }
 
     if (autoput) {
-        autoputAction();
+        queueSave(autoputAction);
     }
 };
 
@@ -1578,6 +1674,8 @@ const detectWebDAV = async () => {
         if (response.headers.get("DAV")) {
             webdav = true;
             setFlag("webdav", true);
+            // Find the loaded version before anything is saved
+            saving = saving.then(checkServer);
         }
     }
 };
@@ -1602,27 +1700,36 @@ on(".of-download", "click", downloadWiki);
 
 // Enable File API-based autosaving. When active, any change will automatically
 // be saved to the local filesystem, overwriting the existing file.
-on(".of-autosave", "click", () => {
+on(".of-autosave", "click", async () => {
     if (!win.showSaveFilePicker) {
         alert("File System Access API not supported in this browser.");
         return;
     }
 
-    if (autosaveFileHandle) {
-        autosaveFileHandle = null;
-        setFlag("autosave");
+    if (autosaveFile) {
+        stopAutosave();
         return;
     }
 
-    // Save immediately, which prompts the user for a file.
-    autosaveAction();
+    const handle = await win
+        .showSaveFilePicker({
+            suggestedName: suggestedFilename()
+        })
+        .catch(() => {});
+
+    if (handle) {
+        // Browsers empty the file when it is picked
+        autosaveFile = { handle, content: "" };
+        setFlag("autosave", true);
+        queueSave(autosaveAction);
+    }
 });
 
 // Enable WebDAV-based autosaving.
 on(".of-autoput", "click", () => {
     autoput = !autoput;
     setFlag("autoput", autoput);
-    autoputAction();
+    queueSave(autoputAction);
 });
 
 // Cancel editing
@@ -1631,7 +1738,7 @@ on(".of-cancel", "click", doneEditing);
 // Save edits
 on(".of-apply", "click", saveEdits);
 
-on(".of-put", "click", autoputAction);
+on(".of-put", "click", () => queueSave(autoputAction));
 
 on(
     inputEl,
@@ -1998,7 +2105,7 @@ on(
                     preventDefault();
 
                     if (webdav) {
-                        autoputAction();
+                        queueSave(autoputAction);
                     }
                 }
             }
