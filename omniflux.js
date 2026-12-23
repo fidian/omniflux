@@ -404,14 +404,46 @@ const mdLink = (label, attrs) => {
     return link;
 };
 
+/**
+ * Make a rule for content between two marks. Images, inline code and escapes
+ * are matched as a whole, so a mark inside of them does not end the content.
+ * Uses three groups; the first is the content.
+ * @type {(start: string, end: string) => RegExp}
+ */
+const inlineRule = (start, end) => {
+    const image = "!\\[[^`\\]]*\\]\\([^`()]+(?:\\([^`()]*\\)[^`()]*)*\\)";
+    return new RegExp(
+        `${start}((?:${image}|!(?!${image.slice(1)})|` +
+            // Inline code, or a backtick by itself
+            "(``+) (?:(?!\\2).)+\\2|`[^`]+`|`(?!.*`)|" +
+            // Escapes, or other backslashes
+            "\\\\[\\\\<[\\]`]|\\\\(?![\\\\<[\\]`])|" +
+            // Match all plain text at once to be fast with embedded files
+            `(?=([^\`\\\\*~[\\]!]+))\\3|[*~[\\]])+?)${end}`
+    );
+};
+
 /** @type Md2HtmlRuleSet */
 const inlineRules = [
-    [/`(.+?)`/, (_, txt) => dom("code", txt)],
-    [/\*{3}(.+?)\*{3}/, (_, txt) => dom("b", dom("i", mdInline(txt)))],
-    [/\*\*(.+?)\*\*/, (_, txt) => dom("b", mdInline(txt))],
-    [/\*(.+?)\*/, (_, txt) => dom("i", mdInline(txt))],
-    [/~~(.+?)~~/, (_, txt) => dom("s", mdInline(txt))],
-    [/~(.+?)~/, (_, txt) => dom("u", mdInline(txt))],
+    [
+        // Backslashes escape <, [, ], and backticks. They are only special
+        // directly before one of those, where \\ is a literal backslash.
+        /((?:\\\\)*)(?:\\([<[\]`])|(?<=\\)(?=[<[\]`]))/,
+        (_, pairs, txt) => pairs.slice(pairs.length / 2) + (txt || "")
+    ],
+    [
+        // `` code with ` inside `` or `code`
+        /(``+) (.+?) \1|`(.+?)`/,
+        (_, _ticks, txt, simple) => dom("code", txt || simple)
+    ],
+    [
+        inlineRule("\\*{3}", "\\*{3}"),
+        (_, txt) => dom("b", dom("i", mdInline(txt)))
+    ],
+    [inlineRule("\\*\\*", "\\*\\*"), (_, txt) => dom("b", mdInline(txt))],
+    [inlineRule("\\*", "\\*"), (_, txt) => dom("i", mdInline(txt))],
+    [inlineRule("~~", "~~"), (_, txt) => dom("s", mdInline(txt))],
+    [inlineRule("~", "~"), (_, txt) => dom("u", mdInline(txt))],
     [
         // Images can be the source (to allow reuse without bloating the wiki)
         // that uses a data URL, a reference that uses the user-controlled
@@ -511,9 +543,8 @@ const inlineRules = [
             })
     ],
     [
-        // Support images inside links
-        /\[((!\[.*?\]\(.+?\)|.)+?)\]\(([^()]+(?:\([^()]*\)[^()]*)*|.+?)\)/,
-        (_, txt, _x, href) =>
+        inlineRule("\\[", "\\]\\(([^()]+(?:\\([^()]*\\)[^()]*)*|.+?)\\)"),
+        (_, txt, _ticks, _plain, href) =>
             mdLink(txt, {
                 href,
                 ...(href.startsWith("#") ? {} : linkAttributes),
@@ -521,12 +552,12 @@ const inlineRules = [
             })
     ],
     [
-        /(?<!\=["'])https?\:\/\/[^\s]+/i,
+        /(?<!\=["'])https?\:\/\/[^\s`]+/i,
         (href) => dom("a", href, { href, ...linkAttributes })
     ],
     [
         // Only try at the start of a word to stay fast with embedded files
-        /(?<!\S)\S+@\S+/,
+        /(?<![^\s<>[\]`\\])[^\s<>[\]`\\]+@[^\s<>[\]`\\]+/,
         (email) =>
             dom("a", email, { href: "mailto:" + email, ...linkAttributes })
     ]
@@ -544,8 +575,9 @@ const mdInline = (str) =>
 const blockRules = [
     [/^ *-{3,} *$/m, () => ["\n", dom("hr"), "\n\n\n"]],
     [
-        /^```([^\n]*)\n(([^\n]*\n)+?)```$/m,
-        (_, lang, code) => [
+        // The closing fence is the same length as the opening one
+        /^(`{3,})([^\n`]*)\n(([^\n]*\n)+?)\1$/m,
+        (_, _fence, lang, code) => [
             dom(
                 "pre",
                 dom("code", code, lang ? { class: `language-${lang}` } : {})
@@ -761,6 +793,24 @@ const wrapWith = (mark) => (add, currentNode) =>
     );
 
 /**
+ * Headings, list items, table cells and link labels can't have newlines.
+ * @type {(md: string) => string}
+ */
+const oneLine = (md) => md.replace(/\s*\n\s*/g, " ");
+
+/**
+ * Make backticks that are longer than any in the content.
+ * @type {(content: string, min: number) => string}
+ */
+const fenceFor = (content, min) =>
+    "`".repeat(
+        Math.max(
+            min,
+            ...(content.match(/`+/g) || []).map((run) => run.length + 1)
+        )
+    );
+
+/**
  * Convert HTML to Markdown. Must convert everything md2Dom supports.
  * @type {Html2MdRuleSet}
  */
@@ -770,12 +820,21 @@ const html2MdConversions = [
     [/^(I|EM)$/, wrapWith("*")],
     [/^(S|DEL)$/, wrapWith("~~")],
     [/^U$/, wrapWith("~")],
-    [/^(CODE|TT)$/, (add, currentNode) => add(`\`${html2Md(currentNode)}\``)],
+    [
+        /^(CODE|TT)$/,
+        (add, currentNode) => {
+            const code = currentNode.textContent.replace(/\s+/g, " ");
+            const fence = fenceFor(code, 1);
+            const space = fence[1] ? " " : "";
+
+            if (code) add(fence + space + code + space + fence);
+        }
+    ],
     [
         /^A$/,
         (add, currentNode) => {
             const href = getAttribute(currentNode, "href");
-            const text = html2Md(currentNode);
+            const text = oneLine(html2Md(currentNode));
 
             const id = href?.match(/^#(.*)/)?.[1];
 
@@ -789,7 +848,9 @@ const html2MdConversions = [
                 // Autolinks continue until whitespace
                 add(
                     [text, "mailto:" + text].includes(href) &&
-                        /^(https?:\/\/|\S+@)\S+$/i.test(text) &&
+                        /^(https?:\/\/[^\s`]+|[^\s<>[\]`\\]+@[^\s<>[\]`\\]+)$/i.test(
+                            text
+                        ) &&
                         !/\S$/.test(
                             currentNode.previousSibling?.textContent || ""
                         ) &&
@@ -812,11 +873,13 @@ const html2MdConversions = [
         (add, currentNode) => {
             const codeTarget =
                 querySelector("code", currentNode) || currentNode;
-            const codeContent = codeTarget.textContent;
+            // The editor changes carriage returns to newlines
+            const codeContent = codeTarget.textContent.replace(/\r\n?/g, "\n");
             const lang =
-                codeTarget.className.match(/language-(\S+)/)?.[1] || "";
+                codeTarget.className.match(/language-([^\s`]+)/)?.[1] || "";
+            const fence = fenceFor(codeContent, 3);
             add(
-                `\`\`\`${lang}\n${codeContent.replace(/\n?$/, "\n")}\`\`\`\n\n`,
+                `${fence}${lang}\n${codeContent.replace(/\n?$/, "\n")}${fence}\n\n`,
                 true
             );
         }
@@ -825,7 +888,7 @@ const html2MdConversions = [
         /^H[1-6]$/,
         (add, currentNode) =>
             add(
-                `\n${"#".repeat(parseInt(currentNode.tagName[1]))} ${html2Md(currentNode, true)}\n\n`,
+                `\n${"#".repeat(parseInt(currentNode.tagName[1]))} ${oneLine(html2Md(currentNode, true))}\n\n`,
                 true
             )
     ],
@@ -858,7 +921,7 @@ const html2MdConversions = [
                 parent.tagName === "OL"
                     ? `${[...parent.children].filter((node) => node.tagName === "LI").indexOf(currentNode) + 1}. `
                     : "- ";
-            add(`${prefix}${html2Md(currentNode, true)}\n`, true);
+            add(`${prefix}${oneLine(html2Md(currentNode, true))}\n`, true);
         }
     ],
     [
@@ -875,7 +938,10 @@ const html2MdConversions = [
         /^BLOCKQUOTE$/,
         (add, currentNode) =>
             add(
-                `${html2Md(currentNode, true).replace(/^.*/gm, (line) => (line ? "> " : ">") + line)}\n\n`,
+                `${html2Md(currentNode, true)
+                    .split("\n")
+                    .map((line) => (line ? "> " : ">") + line)
+                    .join("\n")}\n\n`,
                 true
             )
     ],
@@ -903,11 +969,7 @@ const html2MdConversions = [
             /** @type {RowInfo[]} */
             const rows = [...querySelectorAll("tr", currentNode)].map((row) =>
                 [...querySelectorAll("td, th", row)].map((cell, i) => {
-                    // Rows must stay on one line
-                    const content = html2Md(cell, true).replace(
-                        /\s*\n\s*/g,
-                        " "
-                    );
+                    const content = oneLine(html2Md(cell, true));
                     const def = colDef[i] || [3, "left"];
                     def[0] = Math.max(def[0], content.length);
                     def[1] = getAttribute(cell, "align") || def[1];
@@ -1020,6 +1082,21 @@ const transclude = (root, clear, chain = []) =>
     });
 
 /**
+ * Text from the page has a NUL before each character that could need escaping,
+ * which tells it apart from Markdown. Escape text that would become a custom
+ * element, code block or link, then remove the marks.
+ * @type {(md: string) => string}
+ */
+const escapeMarked = (md) =>
+    md
+        .replace(/((?:\0\\)+)(?=\0?[<[\]`])/g, "$1$1")
+        .replace(
+            /^([ >]*)\0(?=<[a-z][a-z0-9]*-)|\0(?=`|\]\(|\[.*[^\0]\]\()/gim,
+            "$1\\"
+        )
+        .replace(/\0/g, "");
+
+/**
  * Convert HTML back to Markdown.
  * When inBlock is truthy, trim the markdown.
  * @type {(el: HTMLElement, inBlock?: boolean) => string}
@@ -1047,6 +1124,17 @@ const html2Md = (el, inBlock) => {
             }
         }
 
+        // Blocks after text need a blank line. Line breaks do not, and lists
+        // only need to start on their own line.
+        if (
+            isBlock &&
+            text !== "\n" &&
+            md.trim() &&
+            !(/^ *[-\d]/.test(text) ? /\n$/ : /\n\n$/).test(md)
+        ) {
+            md = md.trimEnd() + "\n\n";
+        }
+
         md += text;
 
         if (isBlock) {
@@ -1058,10 +1146,10 @@ const html2Md = (el, inBlock) => {
     while (currentNode) {
         if (currentNode.nodeType === Node.TEXT_NODE) {
             add(
-                /** @type {string} */ (currentNode.textContent).replace(
-                    /\s+/g,
-                    " "
-                )
+                // Mark characters that could need escaping, see escapeMarked
+                /** @type {string} */ (currentNode.textContent)
+                    .replace(/\s+/g, " ")
+                    .replace(/[\\<[\]`]/g, "\0$&")
             );
             currentNode = treeWalker.nextNode();
         } else {
@@ -1079,24 +1167,26 @@ const html2Md = (el, inBlock) => {
     }
 
     // Tidy whitespace, except inside code blocks and custom elements. Splitting
-    // results in repeating sets of [tidy, verbatim, custom element name].
+    // results in repeating sets of [tidy, verbatim, fence, element name].
     return inBlock
-        ? md
-              .trim()
-              .split(
-                  /^((?:> ?)*(?:```[^]*?\n(?:> ?)*```|<([a-z]\w*-[\w-]+)[^]*?<\/\2>)$)/im
-              )
-              .map((part, i) =>
-                  i % 3 > 1
-                      ? ""
-                      : i % 3
-                        ? part
-                        : part
-                              // collapse whitespace at the end of a line but not newlines
-                              .replace(/[^\S\n]+([\n])/g, "$1")
-                              .replace(/(\n{3})\n+/g, "$1")
-              )
-              .join("")
+        ? escapeMarked(
+              md
+                  .trim()
+                  .split(
+                      /^((?:> ?)*(?:(`{3,})[^\n`]*\n[^]*?\n(?:> ?)*\2|<([a-z]\w*-[\w-]+)[^]*?<\/\3>)$)/im
+                  )
+                  .map((part, i) =>
+                      i % 4 > 1
+                          ? ""
+                          : i % 4
+                            ? part
+                            : part
+                                  // collapse whitespace at the end of a line but not newlines
+                                  .replace(/[^\S\n]+([\n])/g, "$1")
+                                  .replace(/(\n{3})\n+/g, "$1")
+                  )
+                  .join("")
+          )
         : md;
 };
 
@@ -1312,9 +1402,21 @@ const saveFile = (name, dataUrl, isImage) => {
     const id = filenameToNewId(name);
     const el = newArticle(id);
 
-    el.innerHTML = md2Html(`# ${isImage ? "🖼" : "🖫"} ${name}
-
-${isImage ? "!" : ""}[${name}](${dataUrl})`);
+    // Convert from HTML so the name is escaped
+    el.innerHTML = md2Html(
+        html2Md(
+            dom("div", [
+                dom("h1", `${isImage ? "🖼" : "🖫"} ${name}`),
+                isImage
+                    ? dom("img", "", {
+                          alt: name.replace(/[[\]]/g, ""),
+                          src: dataUrl
+                      })
+                    : dom("a", name, { href: dataUrl })
+            ]),
+            true
+        )
+    );
     location.hash = id;
     solidifyState();
 };
@@ -1399,17 +1501,70 @@ on(
                 }
 
                 if (
-                    /** @type {HTMLAnchorElement} */ (el).protocol ===
-                    "javascript:"
+                    /^(javascript|data:(text\/html|[^,]*xml))/i.test(
+                        /** @type {HTMLAnchorElement} */ (el).href
+                    )
                 ) {
                     el.removeAttribute("href");
                 }
 
-                // Newlines would let an attribute start a new block
+                // Attributes are not escaped, so they must not have
+                // characters that would end them early or start a new block
                 for (const attr of el.attributes) {
-                    attr.value = attr.value.replace(/\s+/g, " ");
+                    attr.value = attr.value
+                        .trim()
+                        .replace(/\s+/g, " ")
+                        .replace(/[[\]]/g, attr.name === "alt" ? "" : "$&")
+                        .replace(/[ ()]/g, (c) =>
+                            /^(href|src)$/.test(attr.name)
+                                ? "%" + c.charCodeAt(0).toString(16)
+                                : c
+                        );
+                }
+
+                // Used as alternate text for SVG images
+                if (el.tagName === "title") {
+                    el.textContent = el.textContent.replace(/[[\]\s]+/g, " ");
                 }
             }
+
+            // Formatting and links can't surround blocks
+            const blocks =
+                ":is(p, div, pre, h1, h2, h3, h4, h5, h6, ul, ol, li, blockquote, table, hr)";
+            querySelectorAll(
+                `:not(${blocks}, code, pre *, table *):has(${blocks})`,
+                div
+            ).forEach((el) => el.replaceWith(...el.childNodes));
+
+            // Headings and tables only have inline code
+            querySelectorAll(
+                ":is(h1, h2, h3, h4, h5, h6, table) pre",
+                div
+            ).forEach((pre) => pre.replaceWith(dom("code", pre.textContent)));
+
+            // List items can't have code blocks, so those go after the item of
+            // the outermost list
+            [...querySelectorAll(":is(ul, ol, li) pre", div)]
+                .reverse()
+                .forEach((pre) => {
+                    let item = pre;
+
+                    for (let up = pre; up !== div;) {
+                        const parent = /** @type {HTMLElement} */ (
+                            up.parentElement
+                        );
+
+                        if (parent.matches("ul, ol")) {
+                            item = up;
+                        } else if (parent.tagName === "LI") {
+                            item = parent;
+                        }
+
+                        up = parent;
+                    }
+
+                    if (item !== pre) item.after(pre);
+                });
 
             // The wiki places nested lists beside list items, not inside
             [...querySelectorAll("li > ul, li > ol", div)]

@@ -151,3 +151,19 @@ test("Large embedded files convert quickly", async ({ page }) => {
             .evaluate((a) => a.getAttribute("href")!.length)
     ).toBe(data.length);
 });
+
+test("Escapes, longer fences and backticks in code are stable", async ({
+    page
+}) => {
+    const article = await roundTrip(
+        page,
+        "\\<x-a>text</x-a>\n\n\\[a](b) C:\\dir\\ \\\\server\n\n`` a`b ``\n\n````md\n```\ncode\n```\n````\n\n<x-a>real</x-a>",
+        "\\<x-a>text</x-a>\n\n[a\\](b) C:\\dir\\ \\\\server\n\n`` a`b ``\n\n````md\n```\ncode\n```\n````\n\n<x-a>real</x-a>"
+    );
+    await expect(article.locator("x-a")).toHaveText("real");
+    await expect(article.locator("a")).toHaveCount(0);
+    await expect(article.locator("p").nth(1)).toHaveText(
+        "[a](b) C:\\dir\\ \\\\server"
+    );
+    await expect(article.locator("p code")).toHaveText("a`b");
+});

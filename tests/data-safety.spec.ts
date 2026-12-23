@@ -190,6 +190,20 @@ test("Uploading files with spaces or without an extension", async ({
     await expect(page.locator("article#README-1")).toHaveCount(1);
 });
 
+test("Uploaded file names are shown as text", async ({ page }) => {
+    await goto(page);
+    const name = "a](javascript:1)[b](javascript:2).txt";
+    await chooseFile(page, ".of-upload", {
+        name,
+        mimeType: "text/plain",
+        buffer: Buffer.from("x")
+    });
+    const link = page.locator("article:target a");
+    await expect(link).toHaveCount(1);
+    await expect(link).toHaveText(name);
+    await expect(link).toHaveAttribute("href", /^data:text\/plain/);
+});
+
 test("Uploading a large file does not hang", async ({ page }) => {
     await goto(page);
     await chooseFile(page, ".of-upload", {
@@ -296,6 +310,223 @@ test.describe("Pasted HTML", () => {
         expect(
             await page.evaluate(() => (window as any).hacked)
         ).toBeUndefined();
+    });
+
+    // Checks the rendered page, which must only have what the source showed
+    const applied = async (page: Page, html: string) => {
+        await paste(page, html);
+        await page.click(".of-apply");
+        const article = page.locator("article#pasted");
+        const problems = await article.evaluate((el) =>
+            [...el.querySelectorAll("*")]
+                .filter(
+                    (node) =>
+                        /-|script|iframe/i.test(node.tagName) ||
+                        [...node.attributes].some(
+                            (attr) =>
+                                /^on/.test(attr.name) ||
+                                /^\s*(javascript|data:text\/html)/i.test(
+                                    attr.value
+                                )
+                        )
+                )
+                .map((node) => node.outerHTML)
+        );
+        expect(problems).toEqual([]);
+
+        return article;
+    };
+    const tag = '<x-a onclick="hacked=1"><img src=x onerror=hacked=1></x-a>';
+    const escaped = tag.replace(/</g, "&lt;");
+    const link = "[z](javascript:hacked=1)";
+
+    for (const [name, html, selector, text] of [
+        ["a paragraph", `<p>${escaped}</p>`, "p", tag],
+        ["no element", escaped, "p", tag],
+        [
+            "split elements",
+            `<p>&lt;<b></b><i>${escaped.slice(4)}</i></p>`,
+            "p",
+            tag
+        ],
+        ["preformatted text", `<pre>${escaped}</pre>`, "pre", `${tag}\n`],
+        ["inline code", `<p><code>${escaped}</code></p>`, "code", tag],
+        [
+            "code with backticks",
+            `<code>a \`\` ${escaped}</code>`,
+            "code",
+            `a \`\` ${tag}`
+        ],
+        [
+            "a table cell",
+            `<table><tr><th>a</th></tr><tr><td>${escaped}</td></tr></table>`,
+            "td",
+            tag
+        ],
+        ["a list item", `<ul><li>${escaped}</li></ul>`, "li", tag],
+        ["a quote", `<blockquote>${escaped}</blockquote>`, "blockquote p", tag],
+        ["text like a quote", `<p>&gt; ${escaped}</p>`, "blockquote p", tag],
+        ["after a list marker", `<p>- a<br>${escaped}</p>`, "p", tag],
+        ["a heading", `<h1>${escaped}</h1>`, "h1", tag],
+        ["link text", `<a href="y">${escaped}</a>`, "a", tag],
+        [
+            "link text with a link",
+            `<a href="y">a](javascript:1) ${link}</a>`,
+            "a",
+            `a](javascript:1) ${link}`
+        ],
+        [
+            "Markdown links",
+            `<p>${link} <b>${link}</b></p>`,
+            "p",
+            `${link} ${link}`
+        ],
+        [
+            "escaped Markdown",
+            `<p>\\${escaped} \\\\${link} \\\``,
+            "p",
+            `\\${tag} \\\\${link} \\\``
+        ],
+        [
+            "a fence in code",
+            `<pre>a\n\`\`\`\n\n${escaped}\n\`\`\`\`\n</pre>`,
+            "pre",
+            `a\n\`\`\`\n\n${tag}\n\`\`\`\`\n`
+        ],
+        [
+            "code after text",
+            `a \`<b><pre>${escaped}</pre></b>`,
+            "pre",
+            `${tag}\n`
+        ],
+        [
+            "code in a list item",
+            `<ol><li>a<ul><li>b<pre>\n\n${escaped}\n  c</pre></li></ul></li></ol>`,
+            "pre",
+            `\n${tag}\n  c\n`
+        ],
+        [
+            "a fence in text",
+            `<p>\`\`\`</p><pre>${escaped}</pre>`,
+            "pre",
+            `${tag}\n`
+        ]
+    ]) {
+        test(`keeps escaped markup as text in ${name}`, async ({ page }) => {
+            const article = await applied(page, html);
+            const target = article.locator(selector).first();
+            expect(await target.textContent()).toBe(text);
+            // It must also stay as text when edited again
+            const before = await article.innerHTML();
+            await page.click(".of-edit");
+            await page.click(".of-apply");
+            expect(await article.innerHTML()).toBe(before);
+        });
+    }
+
+    test("keeps markup in attributes from escaping", async ({ page }) => {
+        const attr = `a](y) ${link} \n\n${escaped.replace(/"/g, "&quot;")}`;
+        await applied(
+            page,
+            `<img alt="${attr}" src="${attr}"><a href="${attr}">b</a>
+<a href="data:text/html,x">c</a><pre><code class="language-\`\`\`">x</code></pre>
+<svg><title>${attr.replace(/&quot;/g, '"')}</title><image href="${attr}"/></svg>`
+        );
+    });
+
+    test("stays inert with random combinations", async ({ page }) => {
+        await goto(page, "pasted");
+        const problems = await page.evaluate(
+            (pieces) => {
+                let seed = 42;
+                const random = (max: number) =>
+                    (seed = (seed * 48271) % 2147483647) % max;
+                const input =
+                    document.querySelector<HTMLTextAreaElement>(".of-input")!;
+                const tags =
+                    "p,p,div,span,b,i,u,code,pre,li,ul,td,h2,blockquote,a href='y'".split(
+                        ","
+                    );
+                const build = (depth: number): string => {
+                    let html = "";
+                    for (let i = random(4) + 1; i; i -= 1) {
+                        const tag = tags[random(tags.length)];
+                        html +=
+                            depth && random(2)
+                                ? `<${tag}>${build(depth - 1)}</${tag.split(" ")[0]}>`
+                                : pieces[random(pieces.length)];
+                    }
+                    return html;
+                };
+                const problems = [];
+                for (let i = 0; i < 1000 && problems.length < 5; i += 1) {
+                    const html = build(3);
+                    const event = new Event("paste", { cancelable: true });
+                    Object.assign(event, {
+                        clipboardData: {
+                            getData: (type: string) =>
+                                type === "text/html" ? html : ""
+                        }
+                    });
+                    input.value = "";
+                    input.dispatchEvent(event);
+                    const markdown = input.value;
+                    const click = (selector: string) =>
+                        document.querySelector<HTMLElement>(selector)!.click();
+                    // Apply twice, as editing again must not change anything
+                    for (let pass = 0; pass < 2; pass += 1) {
+                        input.value ||= "empty"; // Nothing would delete the page
+                        click(".of-apply");
+                        if (
+                            document.querySelector(
+                                "#pasted :is(x-a, [onclick], [href^=javascript])"
+                            )
+                        ) {
+                            problems.push({
+                                pass,
+                                html,
+                                markdown,
+                                again: input.value
+                            });
+                        }
+                        click(".of-edit");
+                    }
+                }
+                return problems;
+            },
+            [
+                "&lt;x-a onclick=1>&lt;/x-a>",
+                "&lt;",
+                "x-a onclick=1>&lt;/x-a>",
+                "[z](javascript:1)",
+                "[",
+                "](javascript:1)",
+                "]",
+                "(javascript:1)",
+                "`",
+                "``",
+                "```",
+                "\\",
+                "*",
+                "~",
+                "- ",
+                "1. ",
+                "&gt; ",
+                "| a |",
+                "!",
+                " ",
+                "a",
+                "a@b",
+                "https://x",
+                "\n",
+                "\n\n",
+                "<br>",
+                "<img alt='q' src='r'>",
+                "&#13;",
+                "\u2028"
+            ]
+        );
+        expect(problems).toEqual([]);
     });
 
     for (const [name, html, markdown] of [
