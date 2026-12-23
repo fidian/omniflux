@@ -1,6 +1,14 @@
 {
+    "name": "omniflux",
+    "description": "Single-page wiki using Markdown for editing and CSS for navigation. Browsing works without JavaScript.",
     "homepage": "https://omniflux.wiki/",
+    "license": "MIT",
     "private": true,
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/fidian/omniflux.git"
+    },
+    "bugs": "https://github.com/fidian/omniflux/issues",
     "scripts": {
         "build": "node scripts/build.mjs",
         "start": "node scripts/server.mjs",
@@ -8,11 +16,11 @@
         "verify": "node scripts/verify-roundtrip.mjs"
     },
     "devDependencies": {
-        "@playwright/test": "^1.64.1",
-        "@types/node": "^26.6.6",
+        "@playwright/test": "^1.66.1",
+        "@types/node": "^26.6.12",
         "@types/wicg-file-system-access": "^2023.10.7",
-        "html-minifier-next": "^9.1.2",
-        "jsdom": "^30.1.3",
+        "html-minifier-next": "^9.1.4",
+        "jsdom": "^31.3.0",
         "nestedtext": "^1.2.0",
         "zod": "^4.6.7"
     }

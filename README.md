@@ -12,6 +12,7 @@ OmniFlux is a self-contained wiki that runs from a single HTML file. It is desig
 * Write pages in Markdown, including task lists, tables, wiki links, images, code fences, and email or URL autolinks.
 * Save locally by downloading the current wiki, with optional browser File System Access API autosave when supported.
 * Save to a server with WebDAV or HTTP `PUT` when your host supports it.
+* Get a warning before leaving with unsaved changes or dropping an edit that was not applied.
 * Search, backlinks, broken-link detection, and a generated page index are built in.
 * On wide screens the sidebar stays open beside the page; on narrow screens it slides out from a menu button.
 * Uploaded files and images can be embedded directly in the wiki.
@@ -37,6 +38,21 @@ If you need a larger ecosystem or more customization, consider these:
 * [Feather Wiki](https://feather.wiki/) - A minimalist single-page wiki that focuses on simplicity and ease of use, but with fewer features than TiddlyWiki.
 
 There is also a [page on the wiki](https://omniflux.wiki/#fair-comparison) that shows a fair comparison between OmniFlux and several other projects in the same space.
+
+
+## Development
+
+You need Node.js 22.22.2 or newer (an even-numbered release).
+
+```sh
+npm ci
+npx playwright install
+npm start      # Serve the wiki at http://localhost:5173/, saving uploads to omniflux.html
+npm test       # Run the browser tests in Chromium, Firefox, and WebKit
+npm run build  # Write the site and a minified, empty wiki to dist/
+```
+
+Pushing to `master` runs the tests and then deploys to [omniflux.wiki](https://omniflux.wiki/).
 
 
 ## How Did This Come About?
