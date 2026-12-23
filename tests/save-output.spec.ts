@@ -11,6 +11,9 @@ test("Saved wiki does not accumulate newlines before </body>", async ({
     await page.route(
         (url) => url.pathname === "/",
         async (route) => {
+            // The WebDAV check can outlive the test
+            if (route.request().method() !== "GET") return route.abort();
+
             const response = await route.fetch();
             await route.fulfill({
                 response,

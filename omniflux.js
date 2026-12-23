@@ -16,6 +16,8 @@ let saveTimeout; // For showing the "saved" message
 /** @type {ReturnType<typeof setTimeout>} */
 let searchTimeout; // For debounce
 let webdav = false; // Whether WebDAV is available for saving
+let initialMarkdown = ""; // Editor content before any changes are made
+let revision = 0; // Counts changes, to detect any made during a save
 
 /**
  * Minification variables and functions
@@ -137,6 +139,12 @@ const setFlag = (flag, value = false) => {
 };
 
 /**
+ * Whether the editor has changes that were not applied.
+ * @type {() => boolean}
+ */
+const hasDraft = () => editing && inputEl.value !== initialMarkdown;
+
+/**
  * Convert the wiki into safe HTML for saving.
  * @type {() => string}
  */
@@ -166,7 +174,7 @@ const wikiContent = () => {
 
     // The HTML parser moves whitespace after </html> into body. Drop it so it
     // does not accumulate on each save.
-    return `<!DOCTYPE html>\n${copy.outerHTML.replace(/\s+(?=<\/body>)/, "")}\n`;
+    return `<!DOCTYPE html>\n${copy.outerHTML.replace(/\s+(?=<\/body>[^<]*<\/html>$)/, "")}\n`;
 };
 
 /**
@@ -210,11 +218,12 @@ const name2Id = (name) =>
         .replace(/ /g, "-");
 
 /**
- * Save has happened. Update flags, show toaster.
- * @type {() => void}
+ * Save has happened. Update flags, show toaster. Changes made while saving
+ * are not in the saved copy, so those keep the wiki marked as dirty.
+ * @type {(savedRevision: number) => void}
  */
-const saveDone = () => {
-    setFlag("dirty");
+const saveDone = (savedRevision) => {
+    setFlag("dirty", savedRevision !== revision);
     setFlag("saved", true);
     clearTimeout(saveTimeout);
     saveTimeout = setTimeout(() => setFlag("saved"), 2000);
@@ -237,9 +246,10 @@ const autosaveAction = async () => {
         setFlag("autosave", true);
         try {
             const writable = await autosaveFileHandle.createWritable();
+            const savedRevision = revision;
             await writable.write(wikiContent());
             await writable.close();
-            saveDone();
+            saveDone(savedRevision);
         } catch (err) {
             autosaveFileHandle = null;
             setFlag("autosave");
@@ -260,6 +270,8 @@ const autoputAction = async () => {
         alert("WebDAV PUT failed. Check the console for details.");
     };
 
+    const savedRevision = revision;
+
     try {
         const response = await fetch(pathname, {
             method: "PUT",
@@ -270,7 +282,7 @@ const autoputAction = async () => {
         });
 
         if (response.ok) {
-            saveDone();
+            saveDone(savedRevision);
         } else {
             fail(await response.text());
         }
@@ -302,6 +314,9 @@ const processRules = (str, rules, preserve) => {
         let bestHandler = null;
 
         for (const [regexp, handler] of rules) {
+            // Nothing beats a match at the start. Large images rely on this.
+            if (bestMatch?.index === 0) break;
+
             const match = str.match(regexp);
 
             if (
@@ -379,6 +394,16 @@ const linksToArticles = (linkList) => {
  * Convert Markdown to HTML.
  */
 
+/**
+ * Make a link. Links can't be nested, so autolinks in the label are unwrapped.
+ * @type {(label: string, attrs: object) => HTMLElement}
+ */
+const mdLink = (label, attrs) => {
+    const link = dom("a", mdInline(label), attrs);
+    querySelectorAll("a", link).forEach((a) => a.replaceWith(...a.childNodes));
+    return link;
+};
+
 /** @type Md2HtmlRuleSet */
 const inlineRules = [
     [/`(.+?)`/, (_, txt) => dom("code", txt)],
@@ -398,7 +423,8 @@ const inlineRules = [
         //
         // ![alt2](#page-ID)
         // <svg xmlns="..." class="of-image" width="800" height="600" viewBox="0 0 800 600"><title>alt2</title><use href="#of-image-HASH"/></svg>
-        /!\[(.*?)\]\((.+?)\)/,
+        // Destinations may have balanced parentheses, like "photo (1).png"
+        /!\[(.*?)\]\(([^()]+(?:\([^()]*\)[^()]*)*|.+?)\)/,
         (_, alt, src) => {
             if (src.startsWith("data:")) {
                 const params = src
@@ -480,15 +506,15 @@ const inlineRules = [
     [
         /\[\[(.*?)(\|.*?)?\]\]/,
         (_, dest, label) =>
-            dom("a", mdInline(label ? label.substring(1) : dest), {
+            mdLink(label ? label.substring(1) : dest, {
                 href: "#" + name2Id(dest)
             })
     ],
     [
         // Support images inside links
-        /\[((!\[.*?\]\(.+?\)|.)+?)\]\((.+?)\)/,
+        /\[((!\[.*?\]\(.+?\)|.)+?)\]\(([^()]+(?:\([^()]*\)[^()]*)*|.+?)\)/,
         (_, txt, _x, href) =>
-            dom("a", mdInline(txt), {
+            mdLink(txt, {
                 href,
                 ...(href.startsWith("#") ? {} : linkAttributes),
                 ...(href.startsWith("data:") ? { download: txt } : {})
@@ -499,7 +525,8 @@ const inlineRules = [
         (href) => dom("a", href, { href, ...linkAttributes })
     ],
     [
-        /(?<!mailto:)[^\s]+@[^\s]+/i,
+        // Only try at the start of a word to stay fast with embedded files
+        /(?<!\S)\S+@\S+/,
         (email) =>
             dom("a", email, { href: "mailto:" + email, ...linkAttributes })
     ]
@@ -535,7 +562,7 @@ const blockRules = [
         ]
     ],
     [
-        /^(#+)([^\n]+)$/m,
+        /^(#{1,6})([^\n]+)$/m,
         (_, h, txt) => ["\n", dom("h" + h.length, mdInline(txt)), "\n\n"]
     ],
     [
@@ -601,13 +628,22 @@ const blockRules = [
                         );
                     } else if (lines[0][0] > indent) {
                         content.push(makeList());
+                    } else {
+                        break; // Different type of list
                     }
                 }
 
                 return [dom(type, content), "\n"];
             };
 
-            return [makeList(), "\n"];
+            /** @type {RecursiveContentArray} */
+            const lists = [];
+
+            while (lines.length) {
+                lists.push(makeList());
+            }
+
+            return [lists, "\n"];
         }
     ],
     [
@@ -645,7 +681,7 @@ const blockRules = [
                     "tr",
                     cells.map((cell, i) =>
                         dom(tag, mdInline(cell), {
-                            align: alignments[i]
+                            align: alignments[i] || "left"
                         })
                     )
                 );
@@ -713,15 +749,27 @@ const md2Html = (str) => `\n${dom("div", md2Dom(str)).innerHTML.trim()}\n`;
  */
 
 /**
+ * Wrap content with a mark, keeping surrounding whitespace outside of it.
+ * @type {(mark: string) => Html2MdRuleHandler}
+ */
+const wrapWith = (mark) => (add, currentNode) =>
+    add(
+        html2Md(currentNode).replace(
+            /^(\s*)(\S.*?)(\s*)$/s,
+            `$1${mark}$2${mark}$3`
+        )
+    );
+
+/**
  * Convert HTML to Markdown. Must convert everything md2Dom supports.
  * @type {Html2MdRuleSet}
  */
 const html2MdConversions = [
     [/^HR$/, (add) => add("\n---\n\n\n", true)],
-    [/^(B|STRONG)$/, (add, currentNode) => add(`**${html2Md(currentNode)}**`)],
-    [/^(I|EM)$/, (add, currentNode) => add(`*${html2Md(currentNode)}*`)],
-    [/^(S|DEL)$/, (add, currentNode) => add(`~~${html2Md(currentNode)}~~`)],
-    [/^U$/, (add, currentNode) => add(`~${html2Md(currentNode)}~`)],
+    [/^(B|STRONG)$/, wrapWith("**")],
+    [/^(I|EM)$/, wrapWith("*")],
+    [/^(S|DEL)$/, wrapWith("~~")],
+    [/^U$/, wrapWith("~")],
     [/^(CODE|TT)$/, (add, currentNode) => add(`\`${html2Md(currentNode)}\``)],
     [
         /^A$/,
@@ -729,16 +777,26 @@ const html2MdConversions = [
             const href = getAttribute(currentNode, "href");
             const text = html2Md(currentNode);
 
-            if (href?.match(/^#/)) {
-                if (href === "#" + name2Id(text)) {
-                    add(`[[${text}]]`);
-                } else {
-                    add(`[[${href.slice(1)}|${text}]]`);
-                }
-            } else if (href === "mailto:" + text) {
+            const id = href?.match(/^#(.*)/)?.[1];
+
+            if (!href || !text) {
                 add(text);
+            } else if (id === name2Id(text)) {
+                add(`[[${text}]]`);
+            } else if (id && id === name2Id(id)) {
+                add(`[[${id}|${text}]]`);
             } else {
-                add(href === text ? href : `[${text}](${href})`);
+                // Autolinks continue until whitespace
+                add(
+                    [text, "mailto:" + text].includes(href) &&
+                        /^(https?:\/\/|\S+@)\S+$/i.test(text) &&
+                        !/\S$/.test(
+                            currentNode.previousSibling?.textContent || ""
+                        ) &&
+                        !/^\S/.test(currentNode.nextSibling?.textContent || "")
+                        ? text
+                        : `[${text}](${href})`
+                );
             }
         }
     ],
@@ -746,7 +804,7 @@ const html2MdConversions = [
         /^IMG$/,
         (add, currentNode) =>
             add(
-                `![${getAttribute(currentNode, "alt")}](${getAttribute(currentNode, "src")})`
+                `![${getAttribute(currentNode, "alt") || ""}](${getAttribute(currentNode, "src")})`
             )
     ],
     [
@@ -757,7 +815,10 @@ const html2MdConversions = [
             const codeContent = codeTarget.textContent;
             const lang =
                 codeTarget.className.match(/language-(\S+)/)?.[1] || "";
-            add(`\`\`\`${lang}\n${codeContent}\`\`\`\n\n`, true);
+            add(
+                `\`\`\`${lang}\n${codeContent.replace(/\n?$/, "\n")}\`\`\`\n\n`,
+                true
+            );
         }
     ],
     [
@@ -814,7 +875,7 @@ const html2MdConversions = [
         /^BLOCKQUOTE$/,
         (add, currentNode) =>
             add(
-                `> ${html2Md(currentNode, true).replace(/\n/g, "\n> ")}\n\n`,
+                `${html2Md(currentNode, true).replace(/^.*/gm, (line) => (line ? "> " : ">") + line)}\n\n`,
                 true
             )
     ],
@@ -842,7 +903,11 @@ const html2MdConversions = [
             /** @type {RowInfo[]} */
             const rows = [...querySelectorAll("tr", currentNode)].map((row) =>
                 [...querySelectorAll("td, th", row)].map((cell, i) => {
-                    const content = html2Md(cell, true);
+                    // Rows must stay on one line
+                    const content = html2Md(cell, true).replace(
+                        /\s*\n\s*/g,
+                        " "
+                    );
                     const def = colDef[i] || [3, "left"];
                     def[0] = Math.max(def[0], content.length);
                     def[1] = getAttribute(cell, "align") || def[1];
@@ -899,13 +964,15 @@ const html2MdConversions = [
                 querySelector("title", currentNode)?.textContent || "";
 
             if (use) {
-                const article = querySelector(
-                    `article:has(svg image#${cssEscape(/** @type {string} */ (getAttribute(use, "href")).slice(1))})`
-                );
+                const imageId = (getAttribute(use, "href") || "").slice(1);
+                const article =
+                    imageId &&
+                    querySelector(
+                        `article:has(svg image#${cssEscape(imageId)})`
+                    );
 
-                if (article) {
-                    add(`![${title}](#${getAttribute(article, "id")})`);
-                }
+                // Keep the reference even when the image's page was deleted
+                add(`![${title}](#${article ? article.id : imageId})`);
             } else {
                 const image = querySelector("image", currentNode);
 
@@ -924,23 +991,31 @@ const html2MdConversions = [
 /**
  * Fill elements that have data-of-transclude. "selector" copies the source's
  * HTML and "selector@attr" copies one attribute, removing it when the source
- * lacks it. Clearing empties whichever one is copied.
- * @type {(root?: HTMLElement, clear?: boolean) => void}
+ * lacks it. Clearing empties whichever one is copied. The chain lists sources
+ * being copied, which stops content from including itself.
+ * @type {(root?: HTMLElement, clear?: boolean, chain?: Element[]) => void}
  */
-const transclude = (root, clear) =>
+const transclude = (root, clear, chain = []) =>
     querySelectorAll("[data-of-transclude]", root).forEach((el) => {
         const [selector, attr] = /** @type {string} */ (
             el.dataset.ofTransclude
         ).split("@");
-        const source = clear ? null : querySelector(selector);
+        let source;
+
+        try {
+            source = clear ? null : querySelector(selector);
+        } catch {} // An invalid selector matches nothing
 
         if (attr) {
             const value = source?.getAttribute(attr);
             value == null
                 ? el.removeAttribute(attr)
                 : el.setAttribute(attr, value);
+        } else if (source && !source.contains(el) && !chain.includes(source)) {
+            el.innerHTML = source.innerHTML;
+            transclude(el, false, [...chain, source]);
         } else {
-            el.innerHTML = source?.innerHTML || "";
+            el.innerHTML = "";
         }
     });
 
@@ -1003,12 +1078,25 @@ const html2Md = (el, inBlock) => {
         }
     }
 
+    // Tidy whitespace, except inside code blocks and custom elements. Splitting
+    // results in repeating sets of [tidy, verbatim, custom element name].
     return inBlock
         ? md
               .trim()
-              // collapse whitespace at the end of a line but not newlines
-              .replace(/[^\S\n]+([\n])/g, "$1")
-              .replace(/(\n{3})\n+/g, "$1")
+              .split(
+                  /^((?:> ?)*(?:```[^]*?\n(?:> ?)*```|<([a-z]\w*-[\w-]+)[^]*?<\/\2>)$)/im
+              )
+              .map((part, i) =>
+                  i % 3 > 1
+                      ? ""
+                      : i % 3
+                        ? part
+                        : part
+                              // collapse whitespace at the end of a line but not newlines
+                              .replace(/[^\S\n]+([\n])/g, "$1")
+                              .replace(/(\n{3})\n+/g, "$1")
+              )
+              .join("")
         : md;
 };
 
@@ -1046,12 +1134,31 @@ const editPage = () => {
         inputEl.value = `# ${id2Name(currentId)}\n\n`;
     }
 
+    initialMarkdown = inputEl.value;
     editing = true;
     setFlag("edit", true);
     inputEl.focus();
 };
 
 const onLoad = () => {
+    let id = location.hash.slice(1);
+
+    // Browsers encode some characters in the hash, such as spaces
+    if (!getArticle(id)) {
+        try {
+            id = decodeURIComponent(id);
+        } catch {}
+    }
+
+    if (hasDraft()) {
+        if (id === currentId) return;
+
+        if (!confirm("Discard changes?")) {
+            location.hash = currentId;
+            return;
+        }
+    }
+
     if (editing) {
         editing = false;
         setFlag("edit");
@@ -1060,7 +1167,7 @@ const onLoad = () => {
     /** @type {HTMLInputElement} */ (
         querySelector("#of-sidebar-toggle")
     ).checked = false;
-    currentId = location.hash.slice(1);
+    currentId = id;
     currentArticleEl = getArticle(currentId);
     const usedBy = [
         currentId,
@@ -1115,7 +1222,7 @@ const updateBrokenLinks = () => {
         .sort(sortArticleList)
         .map(
             ([title, id, links]) =>
-                `<div><a href="#${id}">${title}</a><ul><li>${links.map((link) => link.outerHTML).join("</li><li>")}</li></ul></div>`
+                `<div>${dom("a", title, { href: `#${id}` }).outerHTML}<ul><li>${links.map((link) => link.outerHTML).join("</li><li>")}</li></ul></div>`
         )
         .join("\n");
     setFlag("broken", brokenLinks.length > 0);
@@ -1124,21 +1231,12 @@ const updateBrokenLinks = () => {
 // Update everything after content is changed and saved.
 const solidifyState = () => {
     transclude();
-    querySelector(".of-index").innerHTML = md2Html(
-        [...querySelectorAll("article")]
-            .map(
-                (article) =>
-                    /** @type {[string, string]} */ ([
-                        articleTitle(article),
-                        article.id
-                    ])
-            )
-            .sort(sortArticleList)
-            .map(([title, id]) => `[${title}](#${id})`)
-            .join("\n")
-    );
+    querySelector(".of-index").innerHTML = articleList([
+        ...querySelectorAll("article")
+    ]);
     updateBrokenLinks();
     setFlag("dirty", true);
+    revision += 1;
 
     if (autosaveFileHandle) {
         autosaveAction();
@@ -1161,7 +1259,8 @@ const saveEdits = () => {
         currentArticleEl = newArticle(currentId);
     }
 
-    if (mdValue.length) {
+    // The index page can be emptied but not deleted
+    if (mdValue.length || !currentId) {
         currentArticleEl.innerHTML = md2Html(mdValue);
     } else {
         // Delete the article
@@ -1190,7 +1289,7 @@ const askForFile = (props, callback) => {
 /** @type {(name: string) => string} */
 const filenameToNewId = (name) => {
     if (getArticle(name)) {
-        const [base, ext] = name.split(/(\.[^.]+$)/);
+        const [base, ext = ""] = name.split(/(\.[^.]+$)/);
         let i = 1;
         do {
             name = `${base}-${i}${ext}`;
@@ -1203,7 +1302,7 @@ const filenameToNewId = (name) => {
 
 /** @type {(id?: string) => HTMLElement} */
 const newArticle = (id) => {
-    const el = dom("article", "", id ? { id } : {});
+    const el = dom("article", "", id ? { id } : { class: "index" });
     articlesEl.append(el);
     return el;
 };
@@ -1238,7 +1337,7 @@ const downloadWiki = () => {
         download: suggestedFilename()
     });
     link.click();
-    saveDone();
+    saveDone(revision);
 };
 
 // Edit - this function is used when clicking the Edit button and
@@ -1287,8 +1386,36 @@ on(
     /** @type {(event: ClipboardEvent) => void} */ (
         (event) => {
             const { clipboardData } = event;
-            const div = dom("div");
-            div.innerHTML = clipboardData?.getData("text/html") || "";
+            // Parse as a separate document so nothing in it loads or runs
+            const div = new DOMParser().parseFromString(
+                clipboardData?.getData("text/html") || "",
+                "text/html"
+            ).body;
+
+            for (const el of querySelectorAll("*", div)) {
+                // Custom elements are copied verbatim, so keep only the content
+                if (el.tagName.includes("-")) {
+                    el.replaceWith(...el.childNodes);
+                }
+
+                if (
+                    /** @type {HTMLAnchorElement} */ (el).protocol ===
+                    "javascript:"
+                ) {
+                    el.removeAttribute("href");
+                }
+
+                // Newlines would let an attribute start a new block
+                for (const attr of el.attributes) {
+                    attr.value = attr.value.replace(/\s+/g, " ");
+                }
+            }
+
+            // The wiki places nested lists beside list items, not inside
+            [...querySelectorAll("li > ul, li > ol", div)]
+                .reverse()
+                .forEach((list) => list.parentElement?.after(list));
+
             const markdown = html2Md(div, true);
             if (markdown) {
                 event.preventDefault();
@@ -1328,7 +1455,6 @@ on(".of-clear", "click", () => {
         articlesEl.innerHTML = "";
         location.hash = "";
         currentArticleEl = newArticle();
-        currentArticleEl.classList.add("index");
         currentArticleEl.innerHTML = `\n<h1>OmniFlux</h1>\n\n`;
         const overviewEl = newArticle("overview");
         overviewEl.innerHTML =
@@ -1354,10 +1480,11 @@ on(".of-change-id", "click", () => {
                 alert("A page with that ID already exists.");
             } else {
                 /** @type {HTMLElement} */ (currentArticleEl).id = newId;
-                location.hash = newId;
                 querySelectorAll(`a[href="#${cssEscape(currentId)}"]`).forEach(
                     (a) => a.setAttribute("href", `#${newId}`)
                 );
+                currentId = newId;
+                location.hash = newId;
                 solidifyState();
             }
         }
@@ -1396,6 +1523,8 @@ on(".of-import", "click", () => {
                 doc.body.appendChild(script);
             });
             doc.title = importedDoc.title;
+            // The current page may have been replaced
+            currentArticleEl = getArticle(currentId);
             solidifyState();
         };
         reader.readAsText(file);
@@ -1499,6 +1628,13 @@ on(
 // Set internal state when navigating to a new page or upon
 // initial load
 on(win, "hashchange", onLoad);
+
+// Warn before leaving with changes that are not saved
+on(win, "beforeunload", (event) => {
+    if (hasDraft() || doc.body.classList.contains("of-dirty-flag")) {
+        event.preventDefault();
+    }
+});
 on(
     win,
     "keydown",
