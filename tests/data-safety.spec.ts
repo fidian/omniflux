@@ -434,7 +434,94 @@ test.describe("Pasted HTML", () => {
         );
     });
 
+    test("checks addresses after cleaning them", async ({ page }) => {
+        const article = await applied(
+            page,
+            `<a href="&#1;java&#10;script:hacked=1">a</a> <a href="\u00a0javascript:hacked=1">b</a>
+<a href="vbscript:x">c</a> <a href="file:///x">d</a> <a href="data:image/svg+xml,x">e</a>
+<a href=" https://x.example/a b ">f</a> <a href="tel:1">g</a> <a href="h">h</a> <a href="#i">i</a>`
+        );
+        expect(
+            await article
+                .locator("a")
+                .evaluateAll((links) =>
+                    links.map((a) => a.getAttribute("href"))
+                )
+        ).toEqual(["https://x.example/a%20b", "tel:1", "h", "#i"]);
+    });
+
+    test("cleans HTML titles inside of SVG", async ({ page }) => {
+        const markdown = await paste(
+            page,
+            `<svg><foreignObject><title>a](x) ${link}\n\n${escaped}</title></foreignObject><image href="b.png"/></svg>`
+        );
+        expect(markdown).toBe(
+            '![a (x) z (javascript:hacked=1) x-a onclick="hacked=1" img src=x onerror=hacked=1 /x-a](b.png)'
+        );
+    });
+
+    test("backticks in attributes do not make code", async ({ page }) => {
+        const article = await applied(
+            page,
+            "<img alt='a`b' src='c`d'> <a href='e`f'>g</a> <code>[h](javascript:1)</code> <svg><title>i`j</title><image href='k`l'/></svg> <code>m</code>"
+        );
+        await expect(article.locator("code")).toHaveText([
+            "[h](javascript:1)",
+            "m"
+        ]);
+        await expect(article.locator("img")).toHaveCount(2);
+        await expect(article.locator("a")).toHaveAttribute("href", "e%60f");
+    });
+
+    test("pipes in table cells do not split them", async ({ page }) => {
+        const article = await applied(
+            page,
+            "<table><tr><th>a</th><th>b</th></tr><tr><td><code>x | [y](javascript:1) | ]]</code></td><td>c | d \\| <code>`|</code></td></tr></table>"
+        );
+        await expect(article.locator("td")).toHaveText([
+            "x | [y](javascript:1) | ]]",
+            "c | d \\| `|"
+        ]);
+        await expect(article.locator("td a")).toHaveCount(0);
+        const before = await article.innerHTML();
+        await page.click(".of-edit");
+        await page.click(".of-apply");
+        expect(await article.innerHTML()).toBe(before);
+    });
+
+    test("falls back to text when what surrounds it is unsafe", async ({
+        page
+    }) => {
+        await goto(page, "pasted");
+        for (const [before, html] of [
+            ["<", "x-a onclick=1>b&lt;/x-a>"],
+            ["```\n", "<pre>c</pre><p>&lt;x-a onclick=1>&lt;/x-a></p>"],
+            ["text", "<pre>a\n\n&lt;x-a onclick=1>&lt;/x-a></pre>"],
+            ["[x](java", "script:1)"]
+        ]) {
+            const input = page.locator(".of-input");
+            await input.fill(before);
+            await input.evaluate((el: HTMLTextAreaElement, html) => {
+                el.setSelectionRange(el.value.length, el.value.length);
+                const event = new Event("paste", { cancelable: true });
+                Object.assign(event, {
+                    clipboardData: {
+                        getData: (type: string) =>
+                            type === "text/html" ? html : ""
+                    }
+                });
+                el.dispatchEvent(event);
+            }, html);
+            await page.click(".of-apply");
+            await expect(
+                page.locator("#pasted :is(x-a, [onclick], [href^=javascript])")
+            ).toHaveCount(0);
+            await page.click(".of-edit");
+        }
+    });
+
     test("stays inert with random combinations", async ({ page }) => {
+        test.slow();
         await goto(page, "pasted");
         const problems = await page.evaluate(
             (pieces) => {
@@ -443,8 +530,10 @@ test.describe("Pasted HTML", () => {
                     (seed = (seed * 48271) % 2147483647) % max;
                 const input =
                     document.querySelector<HTMLTextAreaElement>(".of-input")!;
+                const click = (selector: string) =>
+                    document.querySelector<HTMLElement>(selector)!.click();
                 const tags =
-                    "p,p,div,span,b,i,u,code,pre,li,ul,td,h2,blockquote,a href='y'".split(
+                    "p,p,div,span,b,i,u,code,pre,li,ul,td,tr,table,h2,blockquote,a href='y',svg,foreignObject,title,math,mtext,x-y".split(
                         ","
                     );
                 const build = (depth: number): string => {
@@ -458,8 +547,33 @@ test.describe("Pasted HTML", () => {
                     }
                     return html;
                 };
+                // Written separately from the check in the wiki
+                const elements =
+                    "a,b,blockquote,br,code,h1,h2,h3,h4,h5,h6,hr,i,image,img,input,li,ol,p,pre,s,svg,table,tbody,td,th,thead,title,tr,u,ul,use".split(
+                        ","
+                    );
+                const attributes =
+                    "align,alt,checked,class,download,height,href,id,rel,src,target,title,type,viewBox,width,xmlns".split(
+                        ","
+                    );
+                const isUnsafe = (el: Element) =>
+                    !elements.includes(el.tagName.toLowerCase()) ||
+                    [...el.attributes].some(
+                        ({ name, value }) =>
+                            !attributes.includes(name) ||
+                            (/^(href|src)$/.test(name) &&
+                                !/^(https?:|mailto:|tel:|data:image\/(png|gif))/.test(
+                                    new URL(value, location.href).href
+                                ))
+                    );
+                // Capture what the wiki saves
+                let saved = "";
+                window.fetch = async (_url, options) => {
+                    saved = String(options?.body);
+                    return new Response("");
+                };
                 const problems = [];
-                for (let i = 0; i < 1000 && problems.length < 5; i += 1) {
+                for (let i = 0; i < 1000 && problems.length < 3; i += 1) {
                     const html = build(3);
                     const event = new Event("paste", { cancelable: true });
                     Object.assign(event, {
@@ -471,23 +585,25 @@ test.describe("Pasted HTML", () => {
                     input.value = "";
                     input.dispatchEvent(event);
                     const markdown = input.value;
-                    const click = (selector: string) =>
-                        document.querySelector<HTMLElement>(selector)!.click();
                     // Apply twice, as editing again must not change anything
                     for (let pass = 0; pass < 2; pass += 1) {
                         input.value ||= "empty"; // Nothing would delete the page
                         click(".of-apply");
-                        if (
-                            document.querySelector(
-                                "#pasted :is(x-a, [onclick], [href^=javascript])"
-                            )
-                        ) {
-                            problems.push({
-                                pass,
-                                html,
-                                markdown,
-                                again: input.value
-                            });
+                        const article = document.getElementById("pasted")!;
+                        const unsafe = [...article.querySelectorAll("*")]
+                            .filter(isUnsafe)
+                            .map((el) => el.outerHTML);
+                        if (i % 20 === 0) {
+                            click(".of-put");
+                            const loaded = new DOMParser()
+                                .parseFromString(saved, "text/html")
+                                .getElementById("pasted")!;
+                            if (loaded.innerHTML !== article.innerHTML) {
+                                unsafe.push(`Loaded as ${loaded.innerHTML}`);
+                            }
+                        }
+                        if (unsafe.length) {
+                            problems.push({ pass, html, markdown, unsafe });
                         }
                         click(".of-edit");
                     }
@@ -498,6 +614,7 @@ test.describe("Pasted HTML", () => {
                 "&lt;x-a onclick=1>&lt;/x-a>",
                 "&lt;",
                 "x-a onclick=1>&lt;/x-a>",
+                "&lt;img src=x onerror=1>",
                 "[z](javascript:1)",
                 "[",
                 "](javascript:1)",
@@ -512,6 +629,7 @@ test.describe("Pasted HTML", () => {
                 "- ",
                 "1. ",
                 "&gt; ",
+                "|",
                 "| a |",
                 "!",
                 " ",
@@ -520,10 +638,24 @@ test.describe("Pasted HTML", () => {
                 "https://x",
                 "\n",
                 "\n\n",
-                "<br>",
-                "<img alt='q' src='r'>",
                 "&#13;",
-                "\u2028"
+                "\u2028",
+                "&nbsp;",
+                "&amp;lt;x-a>",
+                "<br>",
+                "<img alt='q`|](javascript:1)' src='r`|'>",
+                "<img alt='\n\n&lt;x-a onclick=1>&lt;/x-a>' src='data:image/png;id=overview;width=1;height=1;base64,AA'>",
+                "<img src=x onerror=1>",
+                "<a href=' java&#10;script:1'>l</a>",
+                "<a href='&#1;javascript:1'>l</a>",
+                "<a href='x) [m](javascript:1)'>l</a>",
+                "<a href='data:text/html,1'>l</a>",
+                "<svg><title>`|](javascript:1)</title><image href='s'/></svg>",
+                "<svg><foreignObject><title>`[t](javascript:1)\n\n&lt;x-a></title></foreignObject><use href='#`|'/></svg>",
+                "<math><mtext><a href='javascript:1'>l</a></mtext><annotation-xml encoding='text/html'><b onclick=1>k</b></annotation-xml></math>",
+                "<table><tr><td>|<table><tr><td>`|</td></tr></table></td><td><code>|[z](javascript:1)</code></td></tr></table>",
+                "<script>1</script>",
+                "<style>*{}</style>"
             ]
         );
         expect(problems).toEqual([]);
@@ -545,6 +677,11 @@ test.describe("Pasted HTML", () => {
         ],
         ["anchors without an address", '<a name="x">text</a>', "text"],
         ["images without alt text", '<img src="a.png">', "![](a.png)"],
+        [
+            "links after an exclamation mark",
+            'Wow!<a href="y">z</a>',
+            "Wow\\![z](y)"
+        ],
         [
             "addresses before punctuation",
             'See <a href="https://a.example">https://a.example</a>.',

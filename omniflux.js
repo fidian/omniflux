@@ -25,6 +25,8 @@ let revision = 0; // Counts changes, to detect any made during a save
 
 const win = window;
 const doc = document;
+// Elements made here can't run code or load anything until added to the page
+const inertDoc = doc.implementation.createHTMLDocument();
 const pathname = location.pathname;
 const svgns = "http://www.w3.org/2000/svg";
 const linkAttributes = {
@@ -63,7 +65,7 @@ const searchResultsEl = querySelector(".of-search-results");
  */
 const dom = (tag, content, attrs, ns) => {
     const el = /** @type {HTMLElement} */ (
-        ns ? doc.createElementNS(ns, tag) : doc.createElement(tag)
+        ns ? inertDoc.createElementNS(ns, tag) : inertDoc.createElement(tag)
     );
 
     for (const [key, value] of Object.entries(attrs || {})) {
@@ -417,7 +419,7 @@ const inlineRule = (start, end) => {
             // Inline code, or a backtick by itself
             "(``+) (?:(?!\\2).)+\\2|`[^`]+`|`(?!.*`)|" +
             // Escapes, or other backslashes
-            "\\\\[\\\\<[\\]`]|\\\\(?![\\\\<[\\]`])|" +
+            "\\\\[\\\\<[\\]`!]|\\\\(?![\\\\<[\\]`!])|" +
             // Match all plain text at once to be fast with embedded files
             `(?=([^\`\\\\*~[\\]!]+))\\3|[*~[\\]])+?)${end}`
     );
@@ -426,9 +428,9 @@ const inlineRule = (start, end) => {
 /** @type Md2HtmlRuleSet */
 const inlineRules = [
     [
-        // Backslashes escape <, [, ], and backticks. They are only special
+        // Backslashes escape <, [, ], !, and backticks. They are only special
         // directly before one of those, where \\ is a literal backslash.
-        /((?:\\\\)*)(?:\\([<[\]`])|(?<=\\)(?=[<[\]`]))/,
+        /((?:\\\\)*)(?:\\([<[\]`!])|(?<=\\)(?=[<[\]`!]))/,
         (_, pairs, txt) => pairs.slice(pairs.length / 2) + (txt || "")
     ],
     [
@@ -686,13 +688,29 @@ const blockRules = [
              * Split and process single lines of the table
              * @type {(line: string) => string[]}
              */
-            const splitter = (line) =>
-                line
-                    .trim()
-                    .slice(1, -1)
-                    .trim()
-                    // Skip the | in [[page|label]] links
-                    .split(/ *\|(?![^[]*\]\]) */);
+            const splitter = (line) => {
+                /** @type {string[]} */
+                const kept = [];
+
+                return (
+                    line
+                        .trim()
+                        .slice(1, -1)
+                        .trim()
+                        // Set aside \|, other escapes, code and [[page|label]]
+                        .replace(
+                            /\\+\||\\[\\<[\]`!]|(``+) (?:(?!\1).)+\1|`[^`]+`|\[\[[^\]|]*\|[^\]|]*\]\]/g,
+                            (match) => {
+                                kept.push(match.replace(/^(\\*)\\\|$/, "$1|"));
+                                return "\0";
+                            }
+                        )
+                        .split(/ *\| */)
+                        .map((cell) =>
+                            cell.replace(/\0/g, () => kept.shift() || "")
+                        )
+                );
+            };
             const lines = all.trim().split("\n");
             const alignments = splitter(lines[1]).map((align) =>
                 align.endsWith(":")
@@ -799,6 +817,18 @@ const wrapWith = (mark) => (add, currentNode) =>
 const oneLine = (md) => md.replace(/\s*\n\s*/g, " ");
 
 /**
+ * Encode an address when it would end early or start inline code.
+ * @type {(url: string | null) => string}
+ */
+const mdUrl = (url) =>
+    /^[^()`]+(\([^()`]*\)[^()`]*)*$/.test(url || "")
+        ? /** @type {string} */ (url)
+        : (url || "").replace(
+              /[()`]/g,
+              (c) => "%" + c.charCodeAt(0).toString(16)
+          );
+
+/**
  * Make backticks that are longer than any in the content.
  * @type {(content: string, min: number) => string}
  */
@@ -845,18 +875,19 @@ const html2MdConversions = [
             } else if (id && id === name2Id(id)) {
                 add(`[[${id}|${text}]]`);
             } else {
-                // Autolinks continue until whitespace
+                // Autolinks continue until whitespace. They have no escapes.
+                const plain = currentNode.textContent;
                 add(
-                    [text, "mailto:" + text].includes(href) &&
+                    [plain, "mailto:" + plain].includes(href) &&
                         /^(https?:\/\/[^\s`]+|[^\s<>[\]`\\]+@[^\s<>[\]`\\]+)$/i.test(
-                            text
+                            plain
                         ) &&
                         !/\S$/.test(
                             currentNode.previousSibling?.textContent || ""
                         ) &&
                         !/^\S/.test(currentNode.nextSibling?.textContent || "")
-                        ? text
-                        : `[${text}](${href})`
+                        ? plain
+                        : `[${text}](${mdUrl(href)})`
                 );
             }
         }
@@ -865,7 +896,7 @@ const html2MdConversions = [
         /^IMG$/,
         (add, currentNode) =>
             add(
-                `![${getAttribute(currentNode, "alt") || ""}](${getAttribute(currentNode, "src")})`
+                `![${getAttribute(currentNode, "alt") || ""}](${mdUrl(getAttribute(currentNode, "src"))})`
             )
     ],
     [
@@ -969,7 +1000,11 @@ const html2MdConversions = [
             /** @type {RowInfo[]} */
             const rows = [...querySelectorAll("tr", currentNode)].map((row) =>
                 [...querySelectorAll("td, th", row)].map((cell, i) => {
-                    const content = oneLine(html2Md(cell, true));
+                    // Escape | except in escapes, code and [[page|label]]
+                    const content = oneLine(html2Md(cell, true)).replace(
+                        /(\\[\\<[\]`!]|(``+) (?:(?!\2).)+\2|`[^`]+`|\[\[[^\]|]*\|[^\]|]*\]\])|\|/g,
+                        (_, keep) => keep || "\\|"
+                    );
                     const def = colDef[i] || [3, "left"];
                     def[0] = Math.max(def[0], content.length);
                     def[1] = getAttribute(cell, "align") || def[1];
@@ -1007,6 +1042,8 @@ const html2MdConversions = [
                 }
             }
 
+            if (!rows.length) return;
+
             let result = showRow(/** @type {RowInfo} */ (rows.shift()));
             result += `| ${colDef.map((def) => def[3]).join(" | ")} |\n`;
 
@@ -1039,7 +1076,7 @@ const html2MdConversions = [
                 const image = querySelector("image", currentNode);
 
                 if (image) {
-                    add(`![${title}](${getAttribute(image, "href")})`);
+                    add(`![${title}](${mdUrl(getAttribute(image, "href"))})`);
                 }
             }
         }
@@ -1089,9 +1126,9 @@ const transclude = (root, clear, chain = []) =>
  */
 const escapeMarked = (md) =>
     md
-        .replace(/((?:\0\\)+)(?=\0?[<[\]`])/g, "$1$1")
+        .replace(/((?:\0\\)+)(?=\0?[<[\]`!])/g, "$1$1")
         .replace(
-            /^([ >]*)\0(?=<[a-z][a-z0-9]*-)|\0(?=`|\]\(|\[.*[^\0]\]\()/gim,
+            /^([ >]*)\0(?=<[a-z][a-z0-9]*-)|\0(?=`|!\0?\[|\]\(|\[.*[^\0]\]\()/gim,
             "$1\\"
         )
         .replace(/\0/g, "");
@@ -1149,7 +1186,7 @@ const html2Md = (el, inBlock) => {
                 // Mark characters that could need escaping, see escapeMarked
                 /** @type {string} */ (currentNode.textContent)
                     .replace(/\s+/g, " ")
-                    .replace(/[\\<[\]`]/g, "\0$&")
+                    .replace(/[\\<[\]`!]/g, "\0$&")
             );
             currentNode = treeWalker.nextNode();
         } else {
@@ -1188,6 +1225,118 @@ const html2Md = (el, inBlock) => {
                   .join("")
           )
         : md;
+};
+
+/**
+ * Remove characters that are special in Markdown labels.
+ * @type {(label: string) => string}
+ */
+const plainLabel = (label) => label.replace(/[\s<>[\]\\`|]+/g, " ").trim();
+
+/**
+ * Check the address the browser would use against the allowed schemes. SVG is
+ * only for images, where the browser does not run scripts in it.
+ * @type {(url: string, isImage?: boolean) => boolean}
+ */
+const isSafeUrl = (url, isImage) => {
+    try {
+        const { protocol, href } = new URL(url, "https://omniflux.wiki/");
+        return (
+            /^(https?|mailto|tel):$/.test(protocol) ||
+            /^data:image\/(avif|bmp|gif|jpe?g|png|webp|x-icon)[;,]/i.test(
+                href
+            ) ||
+            (!!isImage && /^data:image\/svg\+xml[;,]/i.test(href))
+        );
+    } catch {
+        return false;
+    }
+};
+
+/**
+ * Render Markdown without running it and list every element that has something
+ * other than what converting a paste can make.
+ * @type {(md: string) => string[]}
+ */
+const findUnsafe = (md) => {
+    const div = dom("div");
+    const again = dom("div");
+    div.innerHTML = md2Html(md);
+    // Editing the page later must not change this
+    again.innerHTML = md2Html(html2Md(div, true));
+
+    return [div, again]
+        .flatMap((root) => [...querySelectorAll("*", root)])
+        .filter(
+            (el) =>
+                !/^(a|b|blockquote|br|code|h[1-6]|hr|i|image|img|input|li|ol|p|pre|s|svg|table|tbody|td|th|thead|title|tr|u|ul|use)$/i.test(
+                    el.tagName
+                ) ||
+                [...el.attributes].some(({ name, value }) =>
+                    name === "href" || name === "src"
+                        ? !isSafeUrl(value, /^(img|image)$/i.test(el.tagName))
+                        : name === "id"
+                          ? !/^of-image-\w+$/.test(value)
+                          : name === "class"
+                            ? !/^(language-\S+|of-image)$/.test(value)
+                            : name === "type"
+                              ? value !== "checkbox"
+                              : !/^(align|alt|checked|download|height|rel|target|title|viewBox|width|xmlns)$/.test(
+                                    name
+                                )
+                )
+        )
+        .map((el) => /** @type {Element} */ (el.cloneNode(false)).outerHTML);
+};
+
+/**
+ * The last check for pasted Markdown. Render the whole page as it would be
+ * after pasting, since what is around the cursor matters too. If that adds
+ * anything unsafe, use the plain text instead, or nothing if all else fails.
+ * @type {(markdown: string, text: string) => string}
+ */
+const safePaste = (markdown, text) => {
+    const { value, selectionStart, selectionEnd } = inputEl;
+    const before = value.slice(0, selectionStart || 0);
+    const after = value.slice(selectionEnd || 0);
+    const existing = findUnsafe(before + after);
+
+    return (
+        [
+            markdown,
+            html2Md(
+                dom("div", [
+                    dom(
+                        "p",
+                        text.split("\n").map((line) => [line, dom("br")])
+                    )
+                ]),
+                true
+            ),
+            html2Md(dom("div", [dom("pre", text)]), true)
+        ]
+            // Blocks need a blank line around them
+            .map((md) =>
+                /\n\n|^(```|[#>|])/m.test(md)
+                    ? (!before || before.endsWith("\n\n")
+                          ? ""
+                          : before.endsWith("\n")
+                            ? "\n"
+                            : "\n\n") +
+                      md +
+                      (after && after[0] !== "\n" ? "\n\n" : "")
+                    : md
+            )
+            .find((md) => {
+                const known = [...existing];
+
+                return findUnsafe(before + md + after).every((el) => {
+                    const i = known.indexOf(el);
+                    known.splice(i, 1);
+                    return i >= 0;
+                });
+            }) || ""
+    );
 };
 
 /**
@@ -1365,7 +1514,9 @@ const saveEdits = () => {
 
 /** @type {(props: object, callback: (file: File) => void) => void} */
 const askForFile = (props, callback) => {
-    const fileInput = /** @type {HTMLInputElement} */ (dom("input", "", props));
+    const fileInput = /** @type {HTMLInputElement} */ (
+        doc.adoptNode(dom("input", "", props))
+    );
     on(fileInput, "change", () => {
         const file = /** @type {FileList} */ (fileInput.files)[0];
 
@@ -1409,7 +1560,7 @@ const saveFile = (name, dataUrl, isImage) => {
                 dom("h1", `${isImage ? "🖼" : "🖫"} ${name}`),
                 isImage
                     ? dom("img", "", {
-                          alt: name.replace(/[[\]]/g, ""),
+                          alt: plainLabel(name),
                           src: dataUrl
                       })
                     : dom("a", name, { href: dataUrl })
@@ -1438,7 +1589,7 @@ const downloadWiki = () => {
         ),
         download: suggestedFilename()
     });
-    link.click();
+    doc.adoptNode(link).click();
     saveDone(revision);
 };
 
@@ -1495,38 +1646,50 @@ on(
             ).body;
 
             for (const el of querySelectorAll("*", div)) {
-                // Custom elements are copied verbatim, so keep only the content
-                if (el.tagName.includes("-")) {
-                    el.replaceWith(...el.childNodes);
-                }
-
-                if (
-                    /^(javascript|data:(text\/html|[^,]*xml))/i.test(
-                        /** @type {HTMLAnchorElement} */ (el).href
-                    )
-                ) {
-                    el.removeAttribute("href");
-                }
-
-                // Attributes are not escaped, so they must not have
-                // characters that would end them early or start a new block
+                // Clean first, so the checks use the final values. Markdown has
+                // no escapes for attributes, so remove what is special in it.
                 for (const attr of el.attributes) {
-                    attr.value = attr.value
-                        .trim()
-                        .replace(/\s+/g, " ")
-                        .replace(/[[\]]/g, attr.name === "alt" ? "" : "$&")
-                        .replace(/[ ()]/g, (c) =>
-                            /^(href|src)$/.test(attr.name)
-                                ? "%" + c.charCodeAt(0).toString(16)
-                                : c
-                        );
+                    attr.value = /^(href|src)$/.test(attr.name)
+                        ? attr.value
+                              .replace(/[\0-\x1f]/g, "")
+                              .trim()
+                              .replace(/[\s()<>[\]\\`|]/g, (c) =>
+                                  c < "\x80"
+                                      ? "%" + c.charCodeAt(0).toString(16)
+                                      : encodeURIComponent(c)
+                              )
+                        : plainLabel(attr.value);
                 }
 
-                // Used as alternate text for SVG images
-                if (el.tagName === "title") {
-                    el.textContent = el.textContent.replace(/[[\]\s]+/g, " ");
+                const tag = el.tagName.toLowerCase();
+                const url =
+                    getAttribute(el, "href") ?? getAttribute(el, "src") ?? "";
+
+                if (tag === "title") {
+                    // Becomes the alternate text of SVG images
+                    el.textContent = plainLabel(el.textContent);
+                } else if (tag.includes("-")) {
+                    // Custom elements are copied verbatim, so keep the content
+                    el.replaceWith(...el.childNodes);
+                } else if (tag === "a" && !isSafeUrl(url)) {
+                    el.removeAttribute("href");
+                } else if (/^(img|image)$/.test(tag) && !isSafeUrl(url, true)) {
+                    el.replaceWith(getAttribute(el, "alt") || "");
+                } else if (tag === "use" && url[0] !== "#") {
+                    el.remove();
                 }
             }
+
+            // Tables can't be nested
+            [...querySelectorAll("table table", div)]
+                .reverse()
+                .forEach((table) =>
+                    table.replaceWith(
+                        ...[...querySelectorAll("td, th", table)].flatMap(
+                            (cell) => [...cell.childNodes, " "]
+                        )
+                    )
+                );
 
             // Formatting and links can't surround blocks
             const blocks =
@@ -1574,7 +1737,12 @@ on(
             const markdown = html2Md(div, true);
             if (markdown) {
                 event.preventDefault();
-                insertTextAtCursor(markdown);
+                insertTextAtCursor(
+                    safePaste(
+                        markdown,
+                        clipboardData?.getData("text/plain") || div.textContent
+                    )
+                );
             } else {
                 const selection = inputEl.value.substring(
                     inputEl.selectionStart ?? 0,
