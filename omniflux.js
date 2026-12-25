@@ -2107,6 +2107,29 @@ on(".of-change-id", "click", () => {
     }
 });
 
+/**
+ * Whether an element can run code, either right away or after saving and
+ * opening the wiki. This includes elements whose content the browser may read
+ * differently later, which could hide code. Styles are searched as text because
+ * transclusion can copy that text into another element as HTML.
+ * @type {(el: HTMLElement) => boolean}
+ */
+const canRunCode = (el) =>
+    el.matches(
+        "script,iframe,object,embed,base,meta,template,noscript,noembed,noframes,xmp,plaintext,style[data-of-transclude]"
+    ) ||
+    (el.matches("style") &&
+        /<(script|iframe|object|embed)|[\s"'/]on\w+\s*=|script:|&#?\w+;/i.test(
+            el.textContent
+        )) ||
+    [...el.attributes].some(
+        ({ name, value }) =>
+            /^on./.test(name) ||
+            (!/^(alt|title)$/.test(name) &&
+                // Browsers ignore whitespace here. SVG animations have lists.
+                /(^|;)javascript:/i.test(value.replace(/[\0- ]/g, "")))
+    );
+
 // Load all articles from another copy of the wiki and replace any existing
 // articles with matching IDs.
 on(".of-import", "click", () => {
@@ -2118,6 +2141,24 @@ on(".of-import", "click", () => {
                 /** @type {string} */ (reader.result),
                 "text/html"
             );
+            // Only check what is copied. That excludes OmniFlux's own script,
+            // but not scripts in an article that pretend to be it.
+            const count = [
+                ...querySelectorAll(
+                    "article,article *,style:not(.of-core),script:not(.of-core)",
+                    importedDoc
+                )
+            ].filter(canRunCode).length;
+
+            if (
+                count &&
+                !confirm(
+                    `This wiki contains ${count} script${count > 1 ? "s" : ""} that can run in your wiki. Import anyway?`
+                )
+            ) {
+                return;
+            }
+
             querySelectorAll("article", importedDoc).forEach(
                 (importedArticle) => {
                     getArticle(importedArticle.id)?.remove();
