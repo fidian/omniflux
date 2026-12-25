@@ -362,6 +362,27 @@ test("Text before an email address is not part of the link", async ({
     );
 });
 
+test("Long spaces are converted quickly", async ({ page }) => {
+    await goto(page, "often");
+    const { markdown, duration } = await page.evaluate(() => {
+        const click = (selector: string) =>
+            document.querySelector<HTMLElement>(selector)!.click();
+        click(".of-apply");
+        const spaces = "\u00a0".repeat(100000);
+        document.querySelector("article#often")!.innerHTML =
+            `<h1><img src="i" alt="a${spaces}b"></h1>`;
+        const start = performance.now();
+        click(".of-edit");
+        return {
+            markdown:
+                document.querySelector<HTMLTextAreaElement>(".of-input")!.value,
+            duration: performance.now() - start
+        };
+    });
+    expect(markdown.length).toBe(100010);
+    expect(duration).toBeLessThan(5000);
+});
+
 test("Long text without spaces is converted quickly", async ({ page }) => {
     await goto(page, "often");
     const duration = await page.evaluate(() => {
@@ -389,6 +410,33 @@ test("Long text without spaces is converted quickly", async ({ page }) => {
         return performance.now() - start;
     });
     expect(duration).toBeLessThan(5000);
+});
+
+test("Text that looks like an image never loads anything", async ({ page }) => {
+    const requests: string[] = [];
+    await page.route("http://images.example/**", (route) => {
+        requests.push(route.request().url());
+        return route.abort();
+    });
+    await goto(page, "often");
+    const result = await applyOften(page, {
+        html: `<p>${[
+            "![x](http://images.example/1)",
+            "[![y](http://images.example/2)](v)",
+            "*a*@c.d ![z](http://images.example/3)"
+        ]
+            .map((text) => `<a href="u">${text}</a>`)
+            .join(" ")} <a href="mailto:*a*@c.d">*a*@c.d</a></p>`
+    });
+    expect(result.html[5]).not.toContain("<img");
+    expect(result.markdown[5]).toContain("[*a*@c.d](mailto:*a*@c.d)");
+    expect(new Set(result.markdown).size).toBe(1);
+
+    // A real image loads, so earlier requests would have been seen by now
+    const loading = page.waitForRequest("http://images.example/real");
+    await applyOften(page, { markdown: "![x](http://images.example/real)" });
+    await loading;
+    expect(requests.filter((url) => !url.endsWith("/real"))).toEqual([]);
 });
 
 test("Links to the main page can have any label", async ({ page }) => {

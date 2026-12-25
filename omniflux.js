@@ -1007,7 +1007,7 @@ const wrapWith = (mark) => (add, currentNode) =>
  * Headings, list items, table cells and link labels can't have newlines.
  * @type {(md: string) => string}
  */
-const oneLine = (md) => md.replace(/\s*(?!.)\s+/g, " ");
+const oneLine = (md) => md.replace(/(?<!\s)\s*(?!.)\s+/g, " ");
 
 /**
  * Encode control characters and line breaks, which could start a new block.
@@ -2114,17 +2114,21 @@ on(".of-change-id", "click", () => {
  * opening the wiki. This includes elements whose content the browser may read
  * differently later, which could hide code. Styles are searched as text because
  * transclusion can copy that text into another element as HTML.
- * @type {(el: HTMLElement) => boolean}
+ *
+ * Inputs in a form can replace its properties, like <input name="attributes">.
+ * A copy without content only has the real ones.
+ * @type {(el: HTMLElement, copy?: HTMLElement) => boolean}
  */
-const canRunCode = (el) =>
-    el.matches(
+const canRunCode = (el, copy = inertDoc.importNode(el)) =>
+    copy.matches(
         "script,iframe,object,embed,base,meta,template,noscript,noembed,noframes,xmp,plaintext,style[data-of-transclude]"
     ) ||
-    (el.matches("style") &&
-        /<(script|iframe|object|embed)|[\s"'/]on\w+\s*=|script:|&#?\w+;/i.test(
+    (copy.matches("style") &&
+        // Browsers ignore line breaks and tabs in "javascript:"
+        /<(script|iframe|object|embed|base|meta)|[\s"'/]on\w+\s*=|s\s*c\s*r\s*i\s*p\s*t\s*:|&(#|\w+;)/i.test(
             el.textContent
         )) ||
-    [...el.attributes].some(
+    [...copy.attributes].some(
         ({ name, value }) =>
             /^on./.test(name) ||
             (!/^(alt|title)$/.test(name) &&
@@ -2150,7 +2154,7 @@ on(".of-import", "click", () => {
                     "article,article *,style:not(.of-core),script:not(.of-core)",
                     importedDoc
                 )
-            ].filter(canRunCode).length;
+            ].filter((el) => canRunCode(el)).length;
 
             if (
                 count &&

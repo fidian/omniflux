@@ -107,6 +107,35 @@ const code: Record<string, [string, number?]> = {
     "comment copied into a style": [
         '<p id="s"><!--</style><img src=x onerror=hacked=1>--></p><style data-of-transclude="#s"></style>'
     ],
+    "link with a line break that is copied as HTML": [
+        '<style id="s"><a href="java\nscr\tipt\n:hacked=1">a</a></style><x-a data-of-transclude="#s"></x-a>'
+    ],
+    "link with a character code that is copied as HTML": [
+        '<style id="s"><a href="javascr&#105pt:hacked=1">a</a></style><x-a data-of-transclude="#s"></x-a>'
+    ],
+    "refresh that is copied as HTML": [
+        '<style id="s"><meta http-equiv="refresh" content="999;url=x"></style><x-a data-of-transclude="#s"></x-a>'
+    ],
+    // Inputs replace properties and methods of their form
+    "form that hides its attributes": [
+        '<style>@keyframes k{from{opacity:.5}}</style><form style="animation:k 1s" onanimationstart="hacked=1">Hello<input name="attributes"><input name="attributes"></form>'
+    ],
+    ...Object.fromEntries(
+        [
+            "attributes",
+            "getAttributeNames",
+            "getAttribute",
+            "matches",
+            "cloneNode",
+            "nodeType",
+            "ownerDocument"
+        ].map((name): [string, [string]] => [
+            `form with an input named ${name}`,
+            [
+                `<form id="f" onclick="hacked=1"><input name="${name}"></form><input form="f" name="${name}">`
+            ]
+        ])
+    ),
     "two things on one element and one on another": [
         '<a onclick=hacked=1 href="javascript:hacked=1">a</a><i onclick=hacked=1>b</i>',
         2
@@ -144,6 +173,29 @@ test("Import does not ask about code that is not copied", async ({ page }) => {
     await expect(page.locator(imported)).toHaveText("text");
     await expect(page.locator("script.of-core")).toHaveCount(1);
     expect(await page.evaluate(() => "hacked" in window)).toBe(false);
+});
+
+test("Import does not ask about a form without code", async ({ page }) => {
+    await goto(page);
+    const html = article(
+        '<form>a<input name="attributes"><input name="attributes"><input name="matches"></form>'
+    );
+    expect(await importWiki(page, html)).toEqual([]);
+    await expect(page.locator(imported)).toHaveText("a");
+});
+
+test("Import does nothing when the check fails", async ({ page }) => {
+    await goto(page);
+    const before = await content(page);
+    const failed = page.waitForEvent("pageerror");
+    await page.evaluate(() => {
+        Document.prototype.importNode = () => {
+            throw new Error("check failed");
+        };
+    });
+    expect(await importWiki(page, article("text"))).toEqual([]);
+    expect((await failed).message).toContain("check failed");
+    expect(await content(page)).toEqual(before);
 });
 
 test("Import does not ask about pages without code", async ({ page }) => {
