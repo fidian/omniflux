@@ -2099,12 +2099,20 @@ on(
                         editPage();
                     }
                 } else if (key === "s") {
+                    // Saving while editing would leave out the text in the
+                    // editor, because it is not applied to the page yet, and
+                    // still report that the wiki was saved. That is why
+                    // Ctrl-S and Ctrl-U do nothing until the edit is applied
+                    // or canceled. The browser's own action is always stopped.
                     preventDefault();
-                    downloadWiki();
+
+                    if (!editing) {
+                        downloadWiki();
+                    }
                 } else if (key === "u") {
                     preventDefault();
 
-                    if (webdav) {
+                    if (webdav && !editing) {
                         queueSave(autoputAction);
                     }
                 }
