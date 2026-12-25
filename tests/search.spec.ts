@@ -123,10 +123,9 @@ test("Search finds words in all languages", async ({ page }) => {
         "ПРИВЕТ",
         "ри",
         "łódź",
-        "ŁÓ",
+        "zlutoucky",
         "NAÏVE",
         "Café",
-        "né",
         "한국",
         "हि",
         "ไท",
@@ -146,11 +145,11 @@ test("Search finds words in all languages", async ({ page }) => {
         expect(await search(query), query).toBe("found");
     }
 
-    for (const query of ["a", "ab", "a1", "12", "_a", "語", "é", "ab cd", "。、！"]) {
+    for (const query of ["a", "né", "ab", "a1", "12", "_a", "語", "é", "ab cd", "。、！"]) {
         expect(await search(query), query).toBe(tooShort);
     }
 
-    for (const query of ["日语", "при вот", "zlutoucky", "abc"]) {
+    for (const query of ["日语", "при вот", "abc"]) {
         expect(await search(query), query).toBe("No results.");
     }
 });
@@ -162,5 +161,42 @@ test("Search finds accents that are stored as separate characters", async ({
 
     for (const query of ["café", "がく", "cafe\u0301"]) {
         expect(await search(query), query).toBe("found");
+    }
+});
+
+test("Search ignores accents on Latin and Greek letters only", async ({
+    page
+}) => {
+    const search = await searchIn(
+        page,
+        "café resume Việt Nam Ελλάδα Łódź Åse smørrebrød ёлка йод がく 한글각 हिन्दी"
+    );
+
+    for (const query of [
+        "cafe",
+        "CAFÉ",
+        "cafe\u0301",
+        "résumé",
+        "viet",
+        "ελλαδα",
+        "łodz",
+        "ase",
+        "SMØRREBRØD",
+        "ёлка",
+        "हिन्दी"
+    ]) {
+        expect(await search(query), query).toBe("found");
+    }
+
+    for (const query of [
+        "lodz", // The stroke is part of the letter
+        "smorrebrod",
+        "елка",
+        "иод",
+        "かく",
+        "글가",
+        "हन्दी"
+    ]) {
+        expect(await search(query), query).toBe("No results.");
     }
 });
