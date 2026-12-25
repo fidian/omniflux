@@ -330,6 +330,55 @@ test.describe("Uploading", () => {
         expect(dialogs.messages).toEqual([]);
     });
 
+    test("turning automatic uploads off uploads nothing more", async ({
+        page
+    }) => {
+        const wiki = await serve();
+        await open(page, wiki.url);
+        const dialogs = watchDialogs(page);
+        await click(page, ".of-autoput");
+        await expect.poll(() => wiki.requests).toBe(1);
+        await expect.poll(() => hasFlag(page, "saved")).toBe(true);
+        await click(page, ".of-autoput");
+        await page.waitForTimeout(300);
+        expect(wiki.requests).toBe(1);
+        expect(await hasFlag(page, "autoput")).toBe(false);
+        expect(await hasFlag(page, "dirty")).toBe(false);
+
+        // Later changes stay here and are shown as unsaved
+        await addPage(page, "one");
+        await page.waitForTimeout(300);
+        expect(wiki.requests).toBe(1);
+        expect(await hasFlag(page, "dirty")).toBe(true);
+
+        // Turning it on again uploads them
+        await click(page, ".of-autoput");
+        await expect.poll(() => wiki.content).toContain("Text of one");
+        await expect.poll(() => hasFlag(page, "dirty")).toBe(false);
+        expect(dialogs.messages).toEqual([]);
+    });
+
+    test("turning automatic uploads off drops a waiting upload", async ({
+        page
+    }) => {
+        const wiki = await serve();
+        let release = () => {};
+        const held = new Promise<void>((resolve) => (release = resolve));
+        wiki.beforePut = () => held;
+        await open(page, wiki.url);
+        await click(page, ".of-autoput");
+        await expect.poll(() => wiki.requests).toBe(1);
+        await addPage(page, "one"); // Waits for the first upload
+        await click(page, ".of-autoput");
+        release();
+        await expect.poll(() => wiki.puts.length).toBe(1);
+        await expect.poll(() => hasFlag(page, "saved")).toBe(true);
+        await page.waitForTimeout(300);
+        expect(wiki.requests).toBe(1);
+        expect(wiki.content).not.toContain("Text of one");
+        expect(await hasFlag(page, "dirty")).toBe(true);
+    });
+
     test("continues with waiting changes after a failure", async ({ page }) => {
         const wiki = await serve();
         let release = () => {};
