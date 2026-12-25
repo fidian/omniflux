@@ -1976,10 +1976,12 @@ on(".of-upload", "click", () => {
                     const bytes = new Uint8Array(
                         [...binary].map((char) => char.charCodeAt(0))
                     );
-                    const hashBuffer = crypto.subtle.digest("SHA-256", bytes);
-                    const hashArray = Array.from(
-                        new Uint8Array(await hashBuffer)
-                    );
+                    // Browsers only have crypto.subtle on https and localhost.
+                    // Use a random ID without it.
+                    const hashBuffer = crypto.subtle
+                        ? await crypto.subtle.digest("SHA-256", bytes)
+                        : crypto.getRandomValues(new Uint8Array(32));
+                    const hashArray = Array.from(new Uint8Array(hashBuffer));
                     const hashHex = hashArray
                         .map((b) => b.toString(16).padStart(2, "0"))
                         .join("");
