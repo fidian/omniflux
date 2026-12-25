@@ -370,7 +370,9 @@ test("Attributes of custom elements never become code", async ({ page }) => {
         `</x-a>\n\n${hack}`,
         `x" ><script>window.hacked=1</script></x-a>\n\n${hack}`,
         `a</title>${hack}`,
-        "a > b < c & &lt;"
+        "a > b < c & &lt;",
+        // Characters that could be used as marks
+        "\ufffe<\uffff>\ufffd\ue000"
     ];
     const result = await page.evaluate((values) => {
         // Older browsers do not escape < and > in attributes
@@ -394,7 +396,7 @@ test("Attributes of custom elements never become code", async ({ page }) => {
         click(".of-apply");
         // Two inputs replace the attributes of the form
         article().innerHTML =
-            '<x-a><form><input name="attributes"><input name="attributes"></form><b>b</b><script type="x">"<i title=\'<\'>"</script></x-a>';
+            '<x-a><form><input name="attributes"><input name="attributes"></form><b>b</b>\ufffe\uffff<script type="x">"<i title=\'<\'>"</script></x-a>';
         const find = () => [
             article().querySelector("x-a")!,
             article().querySelector("form")!,
@@ -424,6 +426,8 @@ test("Attributes of custom elements never become code", async ({ page }) => {
         expect(markdown).toBe(result[0].markdown);
         expect(markdown.match(/<\/x-a>/g)).toHaveLength(1);
         expect(markdown).toContain("\"<i title='<'>\"");
+        expect(markdown).toContain('"\ufffe&lt;\uffff&gt;\ufffd\ue000"');
+        expect(markdown).toContain("</b>\ufffe\uffff<script");
         expect(same).toBe(true);
         expect(found).toEqual([values, values, values]);
     }
@@ -481,6 +485,29 @@ test("Long spaces are converted quickly", async ({ page }) => {
         };
     });
     expect(markdown.length).toBe(100010);
+    expect(duration).toBeLessThan(5000);
+});
+
+test("Long spaces in a paragraph are converted quickly", async ({ page }) => {
+    test.slow();
+    await goto(page, "often");
+    const { markdown, duration } = await page.evaluate(() => {
+        const click = (selector: string) =>
+            document.querySelector<HTMLElement>(selector)!.click();
+        click(".of-apply");
+        const spaces = "\u00a0".repeat(200000);
+        // Text gets single spaces, but image texts keep all of them
+        document.querySelector("article#often")!.innerHTML =
+            `<p><img src="i" alt="a${spaces}b"></p><p>c</p>`;
+        const start = performance.now();
+        click(".of-edit");
+        return {
+            markdown:
+                document.querySelector<HTMLTextAreaElement>(".of-input")!.value,
+            duration: performance.now() - start
+        };
+    });
+    expect(markdown.length).toBe(200011);
     expect(duration).toBeLessThan(5000);
 });
 

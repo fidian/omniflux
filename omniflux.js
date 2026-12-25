@@ -1336,7 +1336,8 @@ const html2MdConversions = [
         (add, currentNode) => {
             // Not all browsers escape < and > in attributes, where a closing
             // tag would end the element early. XPath finds the attributes even
-            // when inputs replace the properties of their form.
+            // when inputs replace the properties of their form. The marks have a
+            // NUL, which pages can't contain.
             const copy = inertDoc.importNode(currentNode, true);
             const attrs = inertDoc.evaluate(
                 "descendant-or-self::*/@*",
@@ -1348,16 +1349,11 @@ const html2MdConversions = [
             for (let i = 0; i < attrs.snapshotLength; i += 1) {
                 const attr = /** @type {Attr} */ (attrs.snapshotItem(i));
                 attr.value = attr.value
-                    .replace(/</g, "\ufffe")
-                    .replace(/>/g, "\uffff");
+                    .replace(/</g, "\0l")
+                    .replace(/>/g, "\0g");
             }
 
-            add(
-                copy.outerHTML
-                    .replace(/\ufffe/g, "&lt;")
-                    .replace(/\uffff/g, "&gt;") + "\n\n",
-                true
-            );
+            add(copy.outerHTML.replace(/\0([lg])/g, "&$1t;") + "\n\n", true);
         }
     ],
     // Strip away all unknown tags but keep their content
