@@ -1331,7 +1331,35 @@ const html2MdConversions = [
         }
     ],
     // Preserve all custom elements
-    [/-/, (add, currentNode) => add(currentNode.outerHTML + "\n\n", true)],
+    [
+        /-/,
+        (add, currentNode) => {
+            // Not all browsers escape < and > in attributes, where a closing
+            // tag would end the element early. XPath finds the attributes even
+            // when inputs replace the properties of their form.
+            const copy = inertDoc.importNode(currentNode, true);
+            const attrs = inertDoc.evaluate(
+                "descendant-or-self::*/@*",
+                copy,
+                null,
+                7
+            );
+
+            for (let i = 0; i < attrs.snapshotLength; i += 1) {
+                const attr = /** @type {Attr} */ (attrs.snapshotItem(i));
+                attr.value = attr.value
+                    .replace(/</g, "\ufffe")
+                    .replace(/>/g, "\uffff");
+            }
+
+            add(
+                copy.outerHTML
+                    .replace(/\ufffe/g, "&lt;")
+                    .replace(/\uffff/g, "&gt;") + "\n\n",
+                true
+            );
+        }
+    ],
     // Strip away all unknown tags but keep their content
     [/.*/, (add, currentNode) => add(html2Md(currentNode))]
 ];
@@ -1470,7 +1498,7 @@ const html2Md = (el, inBlock) => {
                             ? part
                             : part
                                   // collapse whitespace at the end of a line but not newlines
-                                  .replace(/[^\S\n]+([\n])/g, "$1")
+                                  .replace(/(?<![^\S\n])[^\S\n]+\n/g, "\n")
                                   .replace(/(\n{3})\n+/g, "$1")
                   )
                   .join("")
@@ -2117,8 +2145,8 @@ on(".of-change-id", "click", () => {
 /**
  * Whether an element can run code, either right away or after saving and
  * opening the wiki. This includes content that the browser may read differently
- * after saving, which could hide code: elements with special content, tags in
- * styles, and attributes that could end a <title> or <textarea>.
+ * after saving, which could hide code: elements with special content, and tags
+ * in styles and attributes.
  *
  * Inputs in a form can replace its properties, like <input name="attributes">.
  * A copy without content only has the real ones.
@@ -2132,7 +2160,7 @@ const canRunCode = (el, copy = inertDoc.importNode(el)) =>
     [...copy.attributes].some(
         ({ name, value }) =>
             /^on./.test(name) ||
-            /<\/t/i.test(value) ||
+            /<[a-z!/]/i.test(value) ||
             (!/^(alt|title)$/.test(name) &&
                 // Browsers ignore whitespace here. SVG animations have lists.
                 /(^|;)javascript:/i.test(value.replace(/[\0- ]/g, "")))

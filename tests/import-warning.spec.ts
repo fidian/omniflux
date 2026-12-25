@@ -102,7 +102,8 @@ const code: Record<string, [string, number?]> = {
         '<div><template shadowrootmode="open"><img src=x onerror=hacked=1></template></div>'
     ],
     noscript: [
-        '<noscript><p title="</noscript><img src=x onerror=hacked=1>"></p></noscript>'
+        '<noscript><p title="</noscript><img src=x onerror=hacked=1>"></p></noscript>',
+        2
     ],
     "text that is copied as HTML": [
         '<style id="s"><img src=x onerror=hacked=1></style><x-a data-of-transclude="#s"></x-a>'
@@ -153,11 +154,17 @@ const code: Record<string, [string, number?]> = {
         ])
     ),
     "HTML in an SVG style": [
-        '<svg><style><a title="</style><img src=x onerror=hacked=1>"/></style></svg>'
+        '<svg><style><a title="</style><img src=x onerror=hacked=1>"/></style></svg>',
+        2
     ],
     "attribute that ends a title": [
         '<svg><title><b title="</title><img src=x onerror=hacked=1>"></b></title></svg>'
     ],
+    "attribute that ends an attribute": [
+        "<b title='x\" ><script>hacked=1</script>'>b</b>"
+    ],
+    "attribute with a tag": ['<b title="<img src=x onerror=hacked=1>">b</b>'],
+    "attribute with a comment": ['<b title="a<!--">b</b>'],
     // Inputs replace properties and methods of their form
     "form that hides its attributes": [
         '<style>@keyframes k{from{opacity:.5}}</style><form style="animation:k 1s" onanimationstart="hacked=1">Hello<input name="attributes"><input name="attributes"></form>'

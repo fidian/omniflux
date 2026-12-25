@@ -363,6 +363,75 @@ test("Text before an email address is not part of the link", async ({
     );
 });
 
+test("Attributes of custom elements never become code", async ({ page }) => {
+    await goto(page, "often");
+    const hack = "<x-b><img src=x onerror=window.hacked=1></x-b>";
+    const values = [
+        `</x-a>\n\n${hack}`,
+        `x" ><script>window.hacked=1</script></x-a>\n\n${hack}`,
+        `a</title>${hack}`,
+        "a > b < c & &lt;"
+    ];
+    const result = await page.evaluate((values) => {
+        // Older browsers do not escape < and > in attributes
+        const { get } = Object.getOwnPropertyDescriptor(
+            Element.prototype,
+            "outerHTML"
+        )!;
+        Object.defineProperty(Element.prototype, "outerHTML", {
+            get() {
+                return get!
+                    .call(this)
+                    .replace(/&lt;/g, "<")
+                    .replace(/&gt;/g, ">");
+            }
+        });
+        const input = document.querySelector<HTMLTextAreaElement>(".of-input")!;
+        const click = (selector: string) =>
+            document.querySelector<HTMLElement>(selector)!.click();
+        const article = () => document.querySelector("article#often")!;
+        input.value = "x";
+        click(".of-apply");
+        // Two inputs replace the attributes of the form
+        article().innerHTML =
+            '<x-a><form><input name="attributes"><input name="attributes"></form><b>b</b><script type="x">"<i title=\'<\'>"</script></x-a>';
+        const find = () => [
+            article().querySelector("x-a")!,
+            article().querySelector("form")!,
+            article().querySelector("b")!
+        ];
+        for (const el of find()) {
+            values.forEach((value, i) => el.setAttribute(`data-${i}`, value));
+        }
+        const start = article().innerHTML.trim();
+        const seen = [];
+        for (let i = 0; i < 3; i += 1) {
+            click(".of-edit");
+            const markdown = input.value;
+            click(".of-apply");
+            seen.push({
+                markdown,
+                same: article().innerHTML.trim() === start,
+                values: find().map((el) =>
+                    values.map((_, i) => el.getAttribute(`data-${i}`))
+                )
+            });
+        }
+        return seen;
+    }, values);
+
+    for (const { markdown, same, values: found } of result) {
+        expect(markdown).toBe(result[0].markdown);
+        expect(markdown.match(/<\/x-a>/g)).toHaveLength(1);
+        expect(markdown).toContain("\"<i title='<'>\"");
+        expect(same).toBe(true);
+        expect(found).toEqual([values, values, values]);
+    }
+
+    await expect(page.locator("article#often :is(img, x-b)")).toHaveCount(0);
+    expect(await page.evaluate(() => "hacked" in window)).toBe(false);
+});
+
 test("Formatting around email addresses is read", async ({ page }) => {
     await goto(page, "often");
     const link = '<a href="mailto:a@b.c">a@b.c</a>';
