@@ -521,6 +521,50 @@ const inlineRule = (start, end) => {
     );
 };
 
+/**
+ * Remove punctuation at the end of an address. A closing bracket stays when the
+ * address has its opening one. One pass keeps this fast with long text.
+ * @type {(url: string) => string}
+ */
+const trimUrl = (url) => {
+    let depth = 0;
+    let end = 0;
+
+    for (let i = 0; i < url.length; i += 1) {
+        const c = url[i];
+
+        if (
+            /[([（]/.test(c)
+                ? ++depth
+                : /[)\]）]/.test(c)
+                  ? depth && depth--
+                  : !/[.,:;!?'"”’»…。、，．：；！？」』】》]/.test(c)
+        ) {
+            end = i + 1;
+        }
+    }
+
+    return url.slice(0, end);
+};
+
+/**
+ * Make a link from an address in text, leaving out punctuation around it.
+ * @type {(text: string, prefix?: string) => RecursiveContent}
+ */
+const autolink = (text, prefix = "") => {
+    const start = prefix ? text.search(/[^("'“‘«（「『【《]/) : 0;
+    const url = trimUrl(text.slice(start));
+
+    // Only punctuation is left of the address
+    return /^(@|https?:\/\/$)|@$/i.test(url)
+        ? text
+        : [
+              text.slice(0, start),
+              dom("a", url, { href: prefix + url, ...linkAttributes }),
+              text.slice(start + url.length)
+          ];
+};
+
 /** @type Md2HtmlRuleSet */
 const inlineRules = [
     [
@@ -649,15 +693,11 @@ const inlineRules = [
                 ...(href.startsWith("data:") ? { download: txt } : {})
             })
     ],
-    [
-        /(?<!\=["'])https?\:\/\/[^\s`]+/i,
-        (href) => dom("a", href, { href, ...linkAttributes })
-    ],
+    [/(?<!\=["'])https?\:\/\/[^\s`]+/i, (url) => autolink(url)],
     [
         // Only try at the start of a word to stay fast with embedded files
         /(?<![^\s<>[\]`\\])[^\s<>[\]`\\]+@[^\s<>[\]`\\]+/,
-        (email) =>
-            dom("a", email, { href: "mailto:" + email, ...linkAttributes })
+        (email) => autolink(email, "mailto:")
     ]
 ];
 
@@ -971,17 +1011,30 @@ const html2MdConversions = [
             } else if (id && id === name2Id(id)) {
                 add(`[[${id}|${text}]]`);
             } else {
-                // Autolinks continue until whitespace. They have no escapes.
+                // Autolinks continue until whitespace, without punctuation at
+                // the end. They have no escapes.
                 const plain = currentNode.textContent;
+                let after = "";
+                let next = currentNode.nextSibling;
+
+                while (
+                    next &&
+                    next.nodeName !== "BR" &&
+                    !/[\s\p{L}]/u.test(after)
+                ) {
+                    after += next.textContent || "x";
+                    next = next.nextSibling;
+                }
+
                 add(
                     [plain, "mailto:" + plain].includes(href) &&
                         /^(https?:\/\/[^\s`]+|[^\s<>[\]`\\]+@[^\s<>[\]`\\]+)$/i.test(
                             plain
                         ) &&
-                        !/\S$/.test(
+                        /(^|\s)([("'“‘«（「『【《]*|\[)$/.test(
                             currentNode.previousSibling?.textContent || ""
                         ) &&
-                        !/^\S/.test(currentNode.nextSibling?.textContent || "")
+                        trimUrl(plain + after.split(/\s/)[0]) === plain
                         ? plain
                         : `[${text}](${mdUrl(href)})`
                 );
