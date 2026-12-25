@@ -31,6 +31,19 @@ OmniFlux is a self-contained wiki that runs from a single HTML file. It is desig
 * Git-friendly output: The saved HTML includes newlines, making `git diff` useful for tracking content changes.
 
 
+## Known Risk: Pasting Text You Did Not Read
+
+Pasted plain text is treated the same as text that you type, so it may contain HTML that runs code. Nothing runs when you paste, but it does when you click Apply. For example, a "Copy" button on a web page can put this on the clipboard:
+
+```html
+<raw-html><img src=x onerror="..."></raw-html>
+```
+
+The code runs as part of your wiki. It can read and change every page, send the content to another site and, when the wiki is able to upload itself, replace the copy on the server.
+
+This is by design, because it keeps copying Markdown and your own HTML between pages and wikis working. Read what you paste before you click Apply, and only apply Markdown that you trust.
+
+
 ## Alternatives
 
 If you need a larger ecosystem or more customization, consider these:
