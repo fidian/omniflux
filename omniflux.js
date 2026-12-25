@@ -1528,6 +1528,14 @@ const doneEditing = () => {
     if (!currentArticleEl) location.hash = "";
 };
 
+const cancelEditing = () => {
+    if (!hasDraft() || confirm("Discard changes?")) {
+        doneEditing();
+    } else {
+        inputEl.focus();
+    }
+};
+
 /** @type {(articles: HTMLElement[]) => string} */
 const articleList = (articles) => {
     const p = dom("p");
@@ -1733,7 +1741,7 @@ on(".of-autoput", "click", () => {
 });
 
 // Cancel editing
-on(".of-cancel", "click", doneEditing);
+on(".of-cancel", "click", cancelEditing);
 
 // Save edits
 on(".of-apply", "click", saveEdits);
@@ -2098,9 +2106,7 @@ on(
                 preventDefault();
 
                 if (editing) {
-                    if (confirm("Discard changes?")) {
-                        doneEditing();
-                    }
+                    cancelEditing();
                 } else {
                     const sidebarToggle = /** @type {HTMLInputElement} */ (
                         querySelector("#of-sidebar-toggle")
