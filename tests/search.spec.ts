@@ -5,11 +5,11 @@ import { test, expect, type Page } from "@playwright/test";
 // query === "" clears the results; 1–2 chars show a "too short" hint.
 const shortQueryScenarios = [
     { query: "a", expected: "Not enough characters to search." },
-    { query: "ab", expected: "Not enough characters to search." },
+    { query: "ab", expected: "Not enough characters to search." }
 ];
 
 test("Search shows feedback for queries that are too short to run", async ({
-    page,
+    page
 }) => {
     await goto(page);
     await openSidebar(page);
@@ -54,7 +54,7 @@ test("Search is case insensitive", async ({ page }) => {
 });
 
 test("Multi-word search requires all terms to appear in the same article", async ({
-    page,
+    page
 }) => {
     await goto(page);
     await openSidebar(page);
@@ -89,7 +89,8 @@ async function searchIn(page: Page, text: string) {
     // Run the search at once instead of after a delay
     return (query: string) =>
         page.evaluate((query) => {
-            const input = document.querySelector<HTMLInputElement>(".of-search")!;
+            const input =
+                document.querySelector<HTMLInputElement>(".of-search")!;
             const results = document.querySelector(".of-search-results")!;
             const original = window.setTimeout;
             let search = () => {};
@@ -145,7 +146,18 @@ test("Search finds words in all languages", async ({ page }) => {
         expect(await search(query), query).toBe("found");
     }
 
-    for (const query of ["a", "né", "ab", "a1", "12", "_a", "語", "é", "ab cd", "。、！"]) {
+    for (const query of [
+        "a",
+        "né",
+        "ab",
+        "a1",
+        "12",
+        "_a",
+        "語",
+        "é",
+        "ab cd",
+        "。、！"
+    ]) {
         expect(await search(query), query).toBe(tooShort);
     }
 

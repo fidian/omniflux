@@ -750,9 +750,11 @@ const inlineRules = [
     ],
     [
         // Only try at the start of a word to stay fast with embedded files.
-        // Text with :// or www. is another address, like ssh://user@host.
-        /(?<![^\s<>[\]`\\:/])[^\s<>[\]`\\:/]+@(?<!(:\/\/|\bwww\.)\S*)(?!\S*:\/\/)[^\s<>[\]`\\]+/i,
-        (email) => autolink(email, "mailto:")
+        // Words with :// or www. before the @ are other addresses, like
+        // ssh://user@host. Text up to a colon or slash, and from the start of
+        // another address or image, is not part of the email address.
+        /(?<![^\s<>[\]`\\])(?![^\s<>[\]`\\@]*(?::\/\/|\bwww\.))([^\s<>[\]`\\@]*[:/]|)([^\s<>[\]`\\@:/]+@(?:(?!\b\w+:\/\/|!\[)[^\s<>[\]`\\])+)/i,
+        (_, before, email) => [before, autolink(email, "mailto:")]
     ]
 ];
 
@@ -1005,7 +1007,7 @@ const wrapWith = (mark) => (add, currentNode) =>
  * Headings, list items, table cells and link labels can't have newlines.
  * @type {(md: string) => string}
  */
-const oneLine = (md) => md.replace(/\s*\n\s*/g, " ");
+const oneLine = (md) => md.replace(/\s*(?!.)\s+/g, " ");
 
 /**
  * Encode control characters and line breaks, which could start a new block.
@@ -1036,12 +1038,12 @@ const isPageLink = (href, text) =>
  */
 const mdAlt = (el, text) => {
     const link = el.closest("a");
-    return (text || "").replace(
+    return oneLine(text || "").replace(
         !link
-            ? /(?!.)\s|(?<=\])(?=\()/g
+            ? /(?<=\])(?=\()/g
             : isPageLink(getAttribute(link, "href"), link.textContent)
-              ? /(?!.)\s|(?<=\])(?=[(\]]|$)/g
-              : /(?!.)\s|[\]`]/g,
+              ? /(?<=\])(?=[(\]]|$)/g
+              : /[\]`]/g,
         " "
     );
 };
@@ -1099,7 +1101,7 @@ const html2MdConversions = [
                 const plain = currentNode.textContent;
                 const auto = dom(
                     "a",
-                    processRules(plain, inlineRules.slice(-2), true)
+                    processRules(plain, inlineRules, true)
                 ).firstElementChild;
                 let after = "";
                 /** @type {any} */

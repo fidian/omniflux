@@ -122,10 +122,20 @@ const markdowns: [string, ...string[]][] = [
     ],
     ["a@www.b.c **a@b.c**", "mailto:a@www.b.c", "mailto:a@b.c"],
     ["Email:[a@b.c](mailto:a@b.c)", "mailto:a@b.c"],
+    ["a/[b@c.d](mailto:b@c.d)", "mailto:b@c.d"],
+    ["xwww.a@b.c", "mailto:xwww.a@b.c"],
+    ["WWW.a@b.c a/www.a@b.c"],
+    ["[*a*@c.d](mailto:*a*@c.d)", "mailto:*a*@c.d"],
+    ["[a@b.c](mailto:a@b.c)![i](j)", "mailto:a@b.c"],
     // Other addresses with an @ are not email addresses
     ["(www.a.b/@x) www.a@b.c a.b/@x"],
     ["ssh://git@a.b/c (ftp://a:b@c.d) git+ssh://a/b@c.d"],
-    ["a@b.c,[https://a.b/@x](https://a.b/@x)", "https://a.b/@x"],
+    [
+        "[a@b.c](mailto:a@b.c),[https://a.b/@x](https://a.b/@x)",
+        "mailto:a@b.c",
+        "https://a.b/@x"
+    ],
+    ["a@[https://a.b/@x](https://a.b/@x)", "https://a.b/@x"],
     ["[http://[::1]]", "http://[::1]"],
     // Links and images after an address without a host
     ["https://[t](u)", "u"],
@@ -193,7 +203,7 @@ const saved: [string, string, ...string[]][] = [
     // Image texts have no escapes
     [
         '<img src="i" alt="a](b\n\n<x-a>c</x-a>" title="t">',
-        "![a] (b  <x-a>c</x-a>](i)"
+        "![a] (b <x-a>c</x-a>](i)"
     ],
     [
         '<a href="u"><img src="i" alt="a]b `c`&#10;d](e" title="t"></a>',
@@ -204,6 +214,21 @@ const saved: [string, string, ...string[]][] = [
         '<a href="#p"><img src="i" alt="a]]b](c]" title="t"></a>',
         "[[p|![a] ]b] (c] ](i)]]",
         "#p"
+    ],
+    [
+        '<a href="#p"><img src="i" alt="a]\n b&#13;c\u2028d" title="t"></a>',
+        "[[p|![a] b c d](i)]]",
+        "#p"
+    ],
+    [
+        '<a href="mailto:a@b.c">write a@b.c</a>',
+        "[write a@b.c](mailto:a@b.c)",
+        "mailto:a@b.c"
+    ],
+    [
+        '<a href="mailto:*a*@c.d">*a*@c.d</a>',
+        "[*a*@c.d](mailto:*a*@c.d)",
+        "mailto:*a*@c.d"
     ],
     [
         '<a href="#p">x]]<img src="i" alt="a]b" title="t"></a>',
@@ -295,15 +320,15 @@ test("Web addresses with an @ are not email addresses", async ({ page }) => {
         ["~~", "~~"],
         ["Mastodon:", ""],
         ["me/", "!"],
-        ["a@b.c,", ";"]
+        ["a@b.c,", ";", "mailto:a@b.c"]
     ];
 
     for (const url of urls) {
-        for (const [before, after] of around) {
+        for (const [before, after, ...emails] of around) {
             const markdown = before + url + after;
             await test.step(markdown, async () => {
                 const result = await applyOften(page, { markdown });
-                expect(result.hrefs).toEqual([url]);
+                expect(result.hrefs).toEqual([...emails, url]);
                 expect(new Set(result.html).size).toBe(1);
                 expect(new Set(result.markdown).size).toBe(1);
             });
@@ -319,6 +344,51 @@ test("Web addresses with an @ are not email addresses", async ({ page }) => {
         expect(html[5]).toContain(`href="mailto:${text}"`);
         expect(markdown).toEqual(same(`[${text}](mailto:${text})`));
     }
+});
+
+test("Text before an email address is not part of the link", async ({
+    page
+}) => {
+    await goto(page, "often");
+    const { hrefs, html, markdown } = await applyOften(page, {
+        markdown: "Email:a@b.c a/b@c.d a@b.c![i](j)"
+    });
+    expect(hrefs).toEqual(["mailto:a@b.c", "mailto:b@c.d", "mailto:a@b.c"]);
+    expect(new Set(html).size).toBe(1);
+    expect(markdown).toEqual(
+        same(
+            "Email:[a@b.c](mailto:a@b.c) a/[b@c.d](mailto:b@c.d) [a@b.c](mailto:a@b.c)![i](j)"
+        )
+    );
+});
+
+test("Long text without spaces is converted quickly", async ({ page }) => {
+    await goto(page, "often");
+    const duration = await page.evaluate(() => {
+        const input = document.querySelector<HTMLTextAreaElement>(".of-input")!;
+        const click = (selector: string) =>
+            document.querySelector<HTMLElement>(selector)!.click();
+        const start = performance.now();
+        for (const part of [
+            "a@",
+            "a@:",
+            "a@b",
+            "a/",
+            "a:",
+            "www.",
+            "@",
+            "://"
+        ]) {
+            input.value = part.repeat(20000) + "://";
+            click(".of-apply");
+            click(".of-edit");
+            input.value = part.repeat(20000);
+            click(".of-apply");
+            click(".of-edit");
+        }
+        return performance.now() - start;
+    });
+    expect(duration).toBeLessThan(5000);
 });
 
 test("Links to the main page can have any label", async ({ page }) => {
