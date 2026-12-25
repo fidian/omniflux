@@ -207,23 +207,42 @@ const suggestedFilename = () =>
  * @type {(id: string) => string}
  */
 const id2Name = (id) =>
-    id.replace(/[-_]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()) ||
+    id
+        .replace(/[-_]+/g, " ")
+        .replace(/(?<![\p{L}\p{M}\p{N}])\p{L}/gu, (c) => c.toUpperCase()) ||
     doc.title;
 
 /**
  * The reverse of id2Name, used for [[Page Title]] -> page-title
- * Removes accents, changes non-alphanumeric to hyphens, consolidates hyphens.
- * Allows periods for filenames.
+ * Removes accents from Latin letters, changes everything but letters and
+ * digits to hyphens, consolidates hyphens. Allows periods for filenames. Marks
+ * only stay on letters of other scripts, where they make a different letter.
  * @type {(name: string) => string}
  */
 const name2Id = (name) =>
     name
         .normalize("NFD")
-        .replace(/[\u0300-\u036f]/g, "")
+        .replace(/([^\p{L}\p{M}]|\p{sc=Latn})\p{M}+/gu, "$1")
+        .normalize()
         .toLowerCase()
-        .replace(/[^a-z0-9_.]+/g, " ")
+        .replace(/[^\p{L}\p{M}\p{N}_.]+/gu, " ")
         .trim()
         .replace(/ /g, "-");
+
+/**
+ * Find the page ID that an address means. Browsers encode some characters, and
+ * accents can be written in two ways. Prefer the exact ID.
+ * @type {(id: string) => string}
+ */
+const findId = (id) => {
+    let decoded = id;
+
+    try {
+        decoded = decodeURIComponent(id);
+    } catch {}
+
+    return [id, decoded, decoded.normalize()].find(getArticle) ?? decoded;
+};
 
 /**
  * Save has happened. Update flags, show toaster. Changes made while saving
@@ -637,14 +656,15 @@ const inlineRules = [
         /\[\[(.*?)(\|.*?)?\]\]/,
         (_, dest, label) =>
             mdLink(label ? label.substring(1) : dest, {
-                href: "#" + name2Id(dest)
+                // Without letters or digits, the main page would open
+                href: "#" + (name2Id(dest) || dest)
             })
     ],
     [
         inlineRule("\\[", "\\]\\(([^()]+(?:\\([^()]*\\)[^()]*)*|.+?)\\)"),
         (_, txt, _ticks, _plain, href) =>
             mdLink(txt, {
-                href,
+                href: href.startsWith("#") ? "#" + findId(href.slice(1)) : href,
                 ...(href.startsWith("#") ? {} : linkAttributes),
                 ...(href.startsWith("data:") ? { download: txt } : {})
             })
@@ -1476,13 +1496,13 @@ const editPage = () => {
 };
 
 const onLoad = () => {
-    let id = location.hash.slice(1);
+    const hash = location.hash.slice(1);
+    const id = findId(hash);
 
-    // Browsers encode some characters in the hash, such as spaces
-    if (!getArticle(id)) {
-        try {
-            id = decodeURIComponent(id);
-        } catch {}
+    // The CSS only shows a page when the address has its exact ID
+    if (getArticle(id) && id !== hash && id !== decodeURIComponent(hash)) {
+        location.replace("#" + id);
+        return;
     }
 
     if (hasDraft()) {
@@ -1559,7 +1579,9 @@ const articleList = (articles) => {
 const updateBrokenLinks = () => {
     const brokenLinks = [...querySelectorAll("article a[href^='#']")].filter(
         (a) =>
-            !getArticle(/** @type {string} */ (a.getAttribute("href")).slice(1))
+            !getArticle(
+                findId(/** @type {string} */ (a.getAttribute("href")).slice(1))
+            )
     );
     querySelector(".of-broken").innerHTML = linksToArticles(brokenLinks)
         .sort(sortArticleList)
