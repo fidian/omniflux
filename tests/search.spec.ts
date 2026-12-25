@@ -1,5 +1,5 @@
 import { goto, openSidebar, openSidebarSection } from "./util";
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
 
 // These scenarios exercise the immediate feedback shown before results appear.
 // query === "" clears the results; 1–2 chars show a "too short" hint.
@@ -76,4 +76,83 @@ test("Search shows 'No results.' when nothing matches", async ({ page }) => {
 
     await page.locator(".of-search").fill("xyznotawordxyz");
     await expect(page.locator(".of-search-results")).toHaveText("No results.");
+});
+
+const tooShort = "Not enough characters to search.";
+
+/** Makes a page with the text and returns a function that searches. */
+async function searchIn(page: Page, text: string) {
+    await goto(page, "words");
+    await page.locator(".of-input").fill(`# Words\n\n${text}`);
+    await page.click(".of-apply");
+
+    return async (query: string) => {
+        await page.evaluate((query) => {
+            const input = document.querySelector<HTMLInputElement>(".of-search")!;
+            document.querySelector(".of-search-results")!.innerHTML = "waiting";
+            input.value = query;
+            input.dispatchEvent(new Event("input"));
+        }, query);
+        const results = page.locator(".of-search-results");
+        await expect(results).not.toHaveText("waiting");
+        const found = await results.locator("a[href='#words']").count();
+
+        return found ? "found" : await results.textContent();
+    };
+}
+
+test("Search finds words in all languages", async ({ page }) => {
+    const search = await searchIn(
+        page,
+        "日本語 東京2020 привет, Łódź naïve café né 한국어 हिन्दी ไทย עברית العربية ΟΔΟΣ οδοσποιία straße x² 𠮷野"
+    );
+
+    for (const query of [
+        "日本語",
+        "日本",
+        "東京2020",
+        "京2",
+        "ПРИВЕТ",
+        "ри",
+        "łódź",
+        "ŁÓ",
+        "NAÏVE",
+        "Café",
+        "né",
+        "한국",
+        "हि",
+        "ไท",
+        "עב",
+        "ال",
+        // Both forms of the small sigma
+        "οδος",
+        "οδοσ",
+        "STRASSE",
+        "straße",
+        "𠮷野",
+        // Accents typed as separate characters
+        "cafe\u0301",
+        // Short words are fine next to a longer one
+        "a 日本"
+    ]) {
+        expect(await search(query), query).toBe("found");
+    }
+
+    for (const query of ["a", "ab", "a1", "12", "_a", "語", "é", "ab cd", "。、！"]) {
+        expect(await search(query), query).toBe(tooShort);
+    }
+
+    for (const query of ["日语", "при вот", "łodz", "abc"]) {
+        expect(await search(query), query).toBe("No results.");
+    }
+});
+
+test("Search finds accents that are stored as separate characters", async ({
+    page
+}) => {
+    const search = await searchIn(page, "cafe\u0301 か\u3099く");
+
+    for (const query of ["café", "がく", "cafe\u0301"]) {
+        expect(await search(query), query).toBe("found");
+    }
 });

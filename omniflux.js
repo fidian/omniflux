@@ -2005,6 +2005,13 @@ on(".of-upload", "click", () => {
     });
 });
 
+/**
+ * Text to compare. Accented letters can be stored in two ways, and only upper
+ * case is the same for both forms of the Greek sigma.
+ * @type {(text: string) => string}
+ */
+const searchText = (text) => text.normalize().toUpperCase();
+
 // Searching
 on(
     ".of-search",
@@ -2013,18 +2020,21 @@ on(
         (event) => {
             clearTimeout(searchTimeout);
             searchTimeout = setTimeout(() => {
-                const value = /** @type {HTMLInputElement} */ (
-                    event.target
-                ).value
-                    .trim()
-                    .toLowerCase();
+                const value = searchText(
+                    /** @type {HTMLInputElement} */ (event.target).value
+                ).trim();
 
                 if (!value.length) {
                     searchResultsEl.innerHTML = "";
                     return;
                 }
 
-                if (!value.match(/\w{3}/)) {
+                // Two are enough with one that is not A to Z, 0 to 9 or _
+                if (
+                    !/[\p{L}\p{M}\p{N}_]{3}|(?!\w\w)[\p{L}\p{M}\p{N}_]{2}/u.test(
+                        value
+                    )
+                ) {
                     searchResultsEl.innerHTML =
                         "Not enough characters to search.";
                     return;
@@ -2034,7 +2044,7 @@ on(
                 const matches = [];
 
                 for (const article of querySelectorAll("article")) {
-                    const text = article.textContent.toLowerCase();
+                    const text = searchText(article.textContent);
 
                     if (matchWords.every((word) => text.includes(word))) {
                         matches.push(article);
