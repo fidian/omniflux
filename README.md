@@ -44,6 +44,11 @@ The code runs as part of your wiki. It can read and change every page, send the 
 This is by design, because it keeps copying Markdown and your own HTML between pages and wikis working. Read what you paste before you click Apply, and only apply Markdown that you trust.
 
 
+## Known Risk: Importing a Wiki From Someone Else
+
+"Import Pages" also copies scripts and other code. When it finds any, it tells how many and asks before copying anything. The code can do the same as pasted code, described above. The check finds the usual ways to run code but not every trick, so only import files that you trust.
+
+
 ## Alternatives
 
 If you need a larger ecosystem or more customization, consider these:

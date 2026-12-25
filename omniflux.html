@@ -483,6 +483,8 @@ Use <code>&gt; &gt; </code> (or more) at the beginning of the line.</p>
 
 <p>In addition, the sidebar is updated after the import to reflect the new state of the wiki.</p>
 
+<p>When any of this can run code, such as scripts, <code>onclick</code> and similar attributes, <code>javascript:</code> links, or embedded frames, you are asked before anything is copied. Canceling imports nothing. This is expected when upgrading a wiki where you added scripts or custom elements. Only continue if you trust where the file came from, because the code can read and change your whole wiki. The check finds the usual ways to run code, but not every trick, so no question does not prove that a file is safe.</p>
+
 
 <h2>Are there any concerns?</h2>
 
