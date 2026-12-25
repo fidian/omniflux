@@ -88,7 +88,7 @@ test("Link labels that look like addresses do not nest links", async ({
 test("Links touching other text keep their address", async ({ page }) => {
     const article = await roundTrip(
         page,
-        "See ([https://a.example](https://a.example))."
+        "See x[https://a.example](https://a.example)y."
     );
     await expect(article.locator("a")).toHaveAttribute(
         "href",
@@ -166,4 +166,143 @@ test("Escapes, longer fences and backticks in code are stable", async ({
         "[a](b) C:\\dir\\ \\\\server"
     );
     await expect(article.locator("p code")).toHaveText("a`b");
+});
+
+// The address that is linked, and the text around it
+const autolinks: [string, string, string?][] = [
+    ["https://a.example/page.", "https://a.example/page"],
+    ["https://a.example/page, and", "https://a.example/page"],
+    ["https://a.example/page...", "https://a.example/page"],
+    ["(see https://a.example/page).", "https://a.example/page"],
+    ["(https://a.example/page)", "https://a.example/page"],
+    ["[https://a.example/page]", "https://a.example/page"],
+    ['"https://a.example/page?"!', "https://a.example/page"],
+    ["“https://a.example/page”;", "https://a.example/page"],
+    ["‘https://a.example/page’:", "https://a.example/page"],
+    ["「https://a.example/page」。", "https://a.example/page"],
+    ["（https://a.example/page）", "https://a.example/page"],
+    ["**https://a.example/page.**", "https://a.example/page"],
+    ["https://a.example/page.\nNext", "https://a.example/page"],
+    ["https://a.example/page. **Next**", "https://a.example/page"],
+    ["https://a.example/b//", "https://a.example/b//"],
+    ["https://a.example/M_(planet)", "https://a.example/M_(planet)"],
+    ["(https://a.example/M_(planet)).", "https://a.example/M_(planet)"],
+    ["https://a.example/((a)(b))", "https://a.example/((a)(b))"],
+    ["https://a.example/?a=1,2&b=(c", "https://a.example/?a=1,2&b=(c"],
+    ["https://a.example/v1.2/x_ https", "https://a.example/v1.2/x_"],
+    ["http://[2001:db8::1]", "http://[2001:db8::1]"],
+    ["(bob@example.com)", "mailto:bob@example.com"],
+    ["“bob@example.com”, or", "mailto:bob@example.com"],
+    ["Ask bob.o'neil@example.com.", "mailto:bob.o'neil@example.com"],
+    ["[bob@example.com]", "mailto:bob@example.com"],
+    // These really end in punctuation
+    [
+        "[https://a.example/page.](https://a.example/page.)",
+        "https://a.example/page."
+    ],
+    ["[https://a.example/a?](https://a.example/a?).", "https://a.example/a?"],
+    // What follows would become part of the address
+    ["[https://a.example/a](https://a.example/a).**b**", "https://a.example/a"],
+    ["[https://a.example/a](https://a.example/a).b", "https://a.example/a"],
+    [
+        "[https://a.example/a](https://a.example/a)![b](c)",
+        "https://a.example/a"
+    ],
+    ["[text.](https://a.example/a.).", "https://a.example/a."]
+];
+
+test("Addresses in text leave out the punctuation around them", async ({
+    page
+}) => {
+    await goto(page, "round-trip");
+    const article = page.locator("article#round-trip");
+
+    for (const [markdown, href] of autolinks) {
+        await test.step(markdown, async () => {
+            await apply(page, markdown);
+            const html = await article.innerHTML();
+            await expect(article.locator("a")).toHaveCount(1);
+            await expect(article.locator("a")).toHaveAttribute("href", href);
+            await page.click(".of-edit");
+            await expect(page.locator(".of-input")).toHaveValue(markdown);
+            await page.click(".of-apply");
+            expect(await article.innerHTML()).toBe(html);
+            await page.click(".of-edit");
+        });
+    }
+
+    for (const text of [
+        "https://...",
+        "https://",
+        "(@)",
+        "a@.",
+        "`https://a.b.`"
+    ]) {
+        await apply(page, text);
+        await expect(article.locator("a"), text).toHaveCount(0);
+        await page.click(".of-edit");
+        await expect(page.locator(".of-input")).toHaveValue(text);
+    }
+});
+
+test("Addresses next to random text are stable", async ({ page }) => {
+    test.slow();
+    await goto(page, "round-trip");
+    const problems = await page.evaluate(() => {
+        const pieces =
+            "https://a.b/c|https://a.b/(c)|d@e.f|.|,|!|?|:|)|]|\"|'|”|。|）|...| | | (| [| “|\n|x|_|/|=|**b** |`c`| [t](u)| [https://a.b/.](https://a.b/.)| ![i](j)".split(
+                "|"
+            );
+        let seed = 7;
+        const random = (max: number) =>
+            (seed = (seed * 48271) % 2147483647) % max;
+        const input = document.querySelector<HTMLTextAreaElement>(".of-input")!;
+        const click = (selector: string) =>
+            document.querySelector<HTMLElement>(selector)!.click();
+        const links = () =>
+            // Links with a single parenthesis in their address encode it
+            [...document.querySelectorAll("article#round-trip a")].map((a) =>
+                decodeURIComponent(a.getAttribute("href")!)
+            );
+        const problems = [];
+
+        for (let i = 0; i < 3000; i += 1) {
+            let text = "";
+            for (let j = random(7) + 1; j; j -= 1) {
+                text += pieces[random(pieces.length)];
+            }
+            input.value = `a ${text}`;
+            click(".of-apply");
+            const before = links();
+            click(".of-edit");
+            const first = input.value;
+            click(".of-apply");
+            const after = links();
+            click(".of-edit");
+            if (
+                input.value !== first ||
+                JSON.stringify(before) !== JSON.stringify(after)
+            ) {
+                problems.push([text, first, input.value, before, after]);
+            }
+        }
+
+        return problems;
+    });
+    expect(problems).toEqual([]);
+});
+
+test("Long punctuation after an address converts quickly", async ({ page }) => {
+    await goto(page, "round-trip");
+    const time = await page.evaluate(() => {
+        const input = document.querySelector<HTMLTextAreaElement>(".of-input")!;
+        const start = performance.now();
+        for (const c of [".", "(", ")", "()", ".x", "'a", "a@."]) {
+            input.value = `https://a.b/${c.repeat(1e4)} ${c.repeat(1e4)}`;
+            document.querySelector<HTMLElement>(".of-apply")!.click();
+            document.querySelector<HTMLElement>(".of-edit")!.click();
+        }
+        return performance.now() - start;
+    });
+    expect(time).toBeLessThan(10000);
 });

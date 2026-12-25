@@ -691,7 +691,7 @@ test.describe("Pasted HTML", () => {
         [
             "addresses before punctuation",
             'See <a href="https://a.example">https://a.example</a>.',
-            "See [https://a.example](https://a.example)."
+            "See https://a.example."
         ]
     ]) {
         test(`converts ${name}`, async ({ page }) => {
