@@ -2006,11 +2006,17 @@ on(".of-upload", "click", () => {
 });
 
 /**
- * Text to compare. Accented letters can be stored in two ways, and only upper
- * case is the same for both forms of the Greek sigma.
+ * Text to compare, without accents on Latin and Greek letters. In other
+ * scripts, marks make a different letter. Only upper case is the same for both
+ * forms of the Greek sigma.
  * @type {(text: string) => string}
  */
-const searchText = (text) => text.normalize().toUpperCase();
+const searchText = (text) =>
+    text
+        .normalize("NFD")
+        .replace(/([\p{sc=Grek}\p{sc=Latn}])\p{M}+/gu, "$1")
+        .normalize()
+        .toUpperCase();
 
 // Searching
 on(
