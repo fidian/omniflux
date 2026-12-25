@@ -68,7 +68,33 @@ const markdowns: [string, ...string[]][] = [
     ],
     ["[**https://x.y/?a\\[]**,](u)", "u"],
     ["https://x.y/?ids[]=1, 2", "https://x.y/?ids[]=1"],
+    ["[C:\\\\](#P)", "#P"],
+    ["[C:\\\\\\\\](u)", "u"],
+    ["[**C:\\**](u)", "u"],
+    ["[https://a.b/s\\\\](https://a.b/s\\)", "https://a.b/s\\"],
+    ["C:\\\\[x](u)", "u"],
+    // Addresses as labels have no formatting
+    [
+        "[https://x.y/?f\\[a]=*&f\\[b]=*,](https://x.y/?f[a]=*&f[b]=*,)",
+        "https://x.y/?f[a]=*&f[b]=*,"
+    ],
+    ["[https://x.y/~a\\\\]~b](https://x.y/~a\\]~b)", "https://x.y/~a\\]~b"],
+    ["[a\\~b~@c.d](mailto:a\\~b~@c.d)", "mailto:a\\~b~@c.d"],
+    ["[**bold**](https://x.y/)", "https://x.y/"],
+    // Labels that would end a wiki link early
+    ["[a]](#p)", "#p"],
+    ["[a]]b](#p)", "#p"],
+    ["[[a-b|a|b]]", "#a-b"],
+    ["[[p|C:\\\\]]", "#p"],
+    // Text that looks like a link or a checkbox
+    ["\\[[p]] and \\[[ -f x ]]"],
+    ["- \\[x] a\n- [x] b\n- [ ] \\[[c]]"],
+    // Images
+    ["![x](#)"],
+    ["![a]b](c) [![d](e)](u)", "u"],
+    ["![C:\\](c)"],
     // Punctuation around addresses
+    ["https://a.b/c- https://a.b/c_", "https://a.b/c-", "https://a.b/c_"],
     ["((https://a.b/p)).", "https://a.b/p"],
     ["„https://a.b/p“", "https://a.b/p"],
     ["»https://a.b/p«", "https://a.b/p"],
@@ -112,7 +138,24 @@ const saved: [string, string, ...string[]][] = [
         "[https://a.b/c](https://a.b/c)**.**",
         "https://a.b/c"
     ],
-    ["http://”`", "http://”\\`"]
+    ["http://”`", "http://”\\`"],
+    [
+        '<a href="https://nas.example/share\\">https://nas.example/share\\</a>',
+        "[https://nas.example/share\\\\](https://nas.example/share\\)",
+        "https://nas.example/share\\"
+    ],
+    [
+        '<a href="https://x.y/?f[a]=*&amp;f[b]=*,">https://x.y/?f[a]=*&amp;f[b]=*,</a>',
+        "[https://x.y/?f\\[a]=*&f\\[b]=*,](https://x.y/?f[a]=*&f[b]=*,)",
+        "https://x.y/?f[a]=*&amp;f[b]=*,"
+    ],
+    ['<a href="#p">a|b]</a>', "[a|b]](#p)", "#p"],
+    ['<a href="#a-b">a|b</a>', "[[a-b|a|b]]", "#a-b"],
+    // Image texts have no escapes
+    [
+        '<img src="i" alt="a](b\n\n<x-a>c</x-a>" title="t">',
+        "![a] (b <x-a>c</x-a>](i)"
+    ]
 ];
 
 test("Pages stay the same when applied often", async ({ page }) => {
@@ -135,10 +178,17 @@ test("Pages stay the same when applied often", async ({ page }) => {
         await test.step(html, async () => {
             const result = await applyOften(page, { html: `<p>${html}</p>` });
             expect(result.markdown).toEqual(same(markdown));
-            expect(result.html.at(-1)).toContain(
-                hrefs.length ? `href="${hrefs[0]}"` : html
+            expect(new Set(result.html.slice(1)).size).toBe(1);
+
+            if (!html.includes("<img")) {
+                expect(result.html[5]).toContain(
+                    hrefs.length ? `href="${hrefs[0]}"` : html
+                );
+            }
+
+            expect(result.hrefs).toEqual(
+                hrefs.map((href) => href.replace("&amp;", "&"))
             );
-            expect(result.hrefs).toEqual(hrefs);
         });
     }
 
@@ -161,8 +211,42 @@ test("Line breaks in saved addresses are encoded", async ({ page }) => {
     });
     expect(markdown[0]).not.toMatch(/[\n\u2028]/);
     expect(markdown).toEqual(same(markdown[0]));
-    expect(html.at(-1)).toContain("#a%0a%0a");
+    expect(html[5]).toContain("#a%0a%0a");
     await expect(page.locator("article#often x-a")).toHaveCount(0);
+
+    // With parentheses that have to be encoded as well
+    const other = await applyOften(page, {
+        html: '<p><a href="u(&#10;&#10;v">x</a></p>'
+    });
+    expect(other.markdown).toEqual(same("[x](u%28%0a%0av)"));
+});
+
+test("Image references to any page ID stay the same", async ({ page }) => {
+    await goto(page, "often");
+    const ids = [
+        "a (b",
+        "cafe\u0301",
+        "\n\n<x-a><img src=x onerror=hacked=1></x-a>\n\n"
+    ];
+    for (const [i, id] of ids.entries()) {
+        await page.evaluate(
+            ({ i, id }) => {
+                const article = document.createElement("article");
+                article.id = id;
+                article.innerHTML = `<svg width="1" height="1"><title>i</title><image id="of-image-${i}" width="1" height="1" href="data:image/png;base64,AAAA"/></svg>`;
+                document.querySelector(".of-articles")!.append(article);
+            },
+            { i, id }
+        );
+        const result = await applyOften(page, {
+            html: `<p><svg xmlns="http://www.w3.org/2000/svg" class="of-image" width="1" height="1" viewBox="0 0 1 1"><title>t</title><use href="#of-image-${i}"></use></svg></p>`
+        });
+        expect(result.markdown).toEqual(same(result.markdown[0]));
+        expect(new Set(result.html.slice(1)).size).toBe(1);
+        expect(result.html[5]).toContain(`<use href="#of-image-${i}">`);
+        await expect(page.locator("article#often x-a")).toHaveCount(0);
+    }
+    expect(await page.evaluate(() => "hacked" in window)).toBe(false);
 });
 
 test("Pasted links never turn into code", async ({ page }) => {

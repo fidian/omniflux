@@ -415,6 +415,61 @@ test.describe("Uploading", () => {
         });
     }
 
+    for (const [name, refuse] of [
+        ["a finished", false],
+        ["a refused", true]
+    ] as const) {
+        test(`${name} upload does not count as asking for the next one`, async ({
+            page
+        }) => {
+            const wiki = await serve({ etag: true });
+            await open(page, wiki.url);
+            const dialogs = watchDialogs(page);
+            let checks = 0;
+            let release = () => {};
+            let held = Promise.resolve();
+            const hold = () => {
+                checks = 0;
+                held = new Promise<void>((resolve) => (release = resolve));
+            };
+            await page.route("**/*", async (route) => {
+                if (route.request().method() === "HEAD") {
+                    checks += 1;
+                    await held;
+                }
+                await route.continue();
+            });
+
+            if (refuse) {
+                // Press Upload while an automatic one asks about changes
+                wiki.change("changed elsewhere");
+                dialogs.accept = false;
+                hold();
+                await click(page, ".of-autoput");
+                await expect.poll(() => checks).toBe(1);
+                await click(page, ".of-put");
+                release();
+                await expect.poll(() => dialogs.messages.length).toBe(1);
+                await expect.poll(() => hasFlag(page, "autoput")).toBe(false);
+                dialogs.accept = true;
+            } else {
+                await click(page, ".of-put");
+                await expect.poll(() => hasFlag(page, "saved")).toBe(true);
+            }
+
+            const before = wiki.requests;
+            await addPage(page, "one");
+            hold();
+            await click(page, ".of-autoput");
+            await expect.poll(() => checks).toBe(1);
+            await click(page, ".of-autoput");
+            release();
+            await page.waitForTimeout(500);
+            expect(wiki.requests).toBe(before);
+            expect(await hasFlag(page, "dirty")).toBe(true);
+        });
+    }
+
     test("continues with waiting changes after a failure", async ({ page }) => {
         const wiki = await serve();
         let release = () => {};

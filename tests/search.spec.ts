@@ -86,19 +86,27 @@ async function searchIn(page: Page, text: string) {
     await page.locator(".of-input").fill(`# Words\n\n${text}`);
     await page.click(".of-apply");
 
-    return async (query: string) => {
-        await page.evaluate((query) => {
+    // Run the search at once instead of after a delay
+    return (query: string) =>
+        page.evaluate((query) => {
             const input = document.querySelector<HTMLInputElement>(".of-search")!;
-            document.querySelector(".of-search-results")!.innerHTML = "waiting";
+            const results = document.querySelector(".of-search-results")!;
+            const original = window.setTimeout;
+            let search = () => {};
+            window.setTimeout = ((callback: () => void) => {
+                search = callback;
+                return 0;
+            }) as any;
             input.value = query;
             input.dispatchEvent(new Event("input"));
-        }, query);
-        const results = page.locator(".of-search-results");
-        await expect(results).not.toHaveText("waiting");
-        const found = await results.locator("a[href='#words']").count();
+            window.setTimeout = original;
+            results.innerHTML = "waiting";
+            search();
 
-        return found ? "found" : await results.textContent();
-    };
+            return results.querySelector("a[href='#words']")
+                ? "found"
+                : results.textContent;
+        }, query);
 }
 
 test("Search finds words in all languages", async ({ page }) => {

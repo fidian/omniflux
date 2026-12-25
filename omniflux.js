@@ -533,10 +533,24 @@ const linksToArticles = (linkList) => {
 
 /**
  * Make a link. Links can't be nested, so autolinks in the label are unwrapped.
- * @type {(label: string, attrs: object) => HTMLElement}
+ * The escape rule needs the bracket after the label to find backslashes at the
+ * end. A label that is the address has no formatting.
+ * @type {(label: string, attrs: { href: string }) => HTMLElement}
  */
 const mdLink = (label, attrs) => {
-    const link = dom("a", mdInline(label), attrs);
+    label = label.replace(/(\\\\)+$/, (pairs) => pairs.slice(pairs.length / 2));
+    const plain = /** @type {string[]} */ (
+        processRules(label, inlineRules.slice(0, 1), true)
+    ).join("");
+    const link = dom(
+        "a",
+        [plain, "mailto:" + plain].some(
+            (url) => mdUrl(url) === mdUrl(attrs.href)
+        )
+            ? plain
+            : mdInline(label),
+        attrs
+    );
     querySelectorAll("a", link).forEach((a) => a.replaceWith(...a.childNodes));
     return link;
 };
@@ -675,9 +689,9 @@ const inlineRules = [
             }
 
             if (src.startsWith("#")) {
-                const elImage = querySelector(
-                    `article#${cssEscape(src.slice(1))} svg image`
-                );
+                const id = findId(src.slice(1));
+                const elImage =
+                    id != null && querySelector("svg image", getArticle(id));
 
                 if (elImage) {
                     const width = getAttribute(elImage, "width");
@@ -1004,6 +1018,16 @@ const mdUrl = (url) =>
         : cleanUrl(url || "").replace(/[()`]/g, encodeChar);
 
 /**
+ * Image texts have no escapes, so remove what would end them. Link labels also
+ * can't have images whose text has brackets or backticks.
+ * @type {(el: Element, text?: string | null) => string}
+ */
+const mdAlt = (el, text) =>
+    el.closest("a")
+        ? plainLabel(text || "")
+        : (text || "").replace(/\s+/g, " ").replace(/\]\(/g, "] (");
+
+/**
  * Make backticks that are longer than any in the content.
  * @type {(content: string, min: number) => string}
  */
@@ -1045,9 +1069,9 @@ const html2MdConversions = [
 
             if (!href || !text) {
                 add(text);
-            } else if (id && id === name2Id(text)) {
+            } else if (id && id === name2Id(text) && !/[|\]]/.test(text)) {
                 add(`[[${text}]]`);
-            } else if (id && id === name2Id(id)) {
+            } else if (id && id === name2Id(id) && !/\](\0?\]|$)/.test(text)) {
                 add(`[[${id}|${text}]]`);
             } else {
                 // Autolinks continue until whitespace, without punctuation at
@@ -1055,7 +1079,7 @@ const html2MdConversions = [
                 // would become part of the address.
                 const plain = currentNode.textContent;
                 let after = "";
-                /** @type {ChildNode | null} */
+                /** @type {any} */
                 let next = currentNode;
 
                 while (
@@ -1063,10 +1087,7 @@ const html2MdConversions = [
                     next.nodeName !== "BR" &&
                     !/\w|\s/.test(after)
                 ) {
-                    after +=
-                        next.nodeType === Node.TEXT_NODE
-                            ? next.textContent
-                            : "x";
+                    after += next.data ?? "x"; // Only text has data
                 }
 
                 add(
@@ -1089,7 +1110,7 @@ const html2MdConversions = [
         /^IMG$/,
         (add, currentNode) =>
             add(
-                `![${getAttribute(currentNode, "alt") || ""}](${mdUrl(getAttribute(currentNode, "src"))})`
+                `![${mdAlt(currentNode, getAttribute(currentNode, "alt"))}](${mdUrl(getAttribute(currentNode, "src"))})`
             )
     ],
     [
@@ -1145,7 +1166,17 @@ const html2MdConversions = [
                 parent.tagName === "OL"
                     ? `${[...parent.children].filter((node) => node.tagName === "LI").indexOf(currentNode) + 1}. `
                     : "- ";
-            add(`${prefix}${oneLine(html2Md(currentNode, true))}\n`, true);
+            const content = oneLine(html2Md(currentNode, true));
+
+            // Text that looks like a checkbox
+            if (
+                /^\[[ x]\] /i.test(content) &&
+                !querySelector("input", currentNode)
+            ) {
+                prefix += "\\";
+            }
+
+            add(`${prefix}${content}\n`, true);
         }
     ],
     [
@@ -1252,8 +1283,10 @@ const html2MdConversions = [
         /^svg$/i,
         (add, currentNode) => {
             const use = querySelector("use", currentNode);
-            const title =
-                querySelector("title", currentNode)?.textContent || "";
+            const title = mdAlt(
+                currentNode,
+                querySelector("title", currentNode)?.textContent
+            );
 
             if (use) {
                 const imageId = (getAttribute(use, "href") || "").slice(1);
@@ -1264,7 +1297,9 @@ const html2MdConversions = [
                     );
 
                 // Keep the reference even when the image's page was deleted
-                add(`![${title}](#${article ? article.id : imageId})`);
+                add(
+                    `![${title}](${mdUrl("#" + (article ? article.id : imageId))})`
+                );
             } else {
                 const image = querySelector("image", currentNode);
 
@@ -1321,7 +1356,7 @@ const escapeMarked = (md) =>
     md
         .replace(/((?:\0\\)+)(?=\0?[<[\]`!])/g, "$1$1")
         .replace(
-            /^([ >]*)\0(?=<[a-z][a-z0-9]*-)|\0(?=`|!\0?\[|\]\(|\[.*[^\0]\]\()/gim,
+            /^([ >]*)\0(?=<[a-z][a-z0-9]*-)|\0(?=`|!\0?\[|\[\0\[|\]\(|\[.*[^\0]\]\()/gim,
             "$1\\"
         )
         .replace(/\0/g, "");

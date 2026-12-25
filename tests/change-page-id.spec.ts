@@ -172,6 +172,26 @@ test("Selectors with many backslashes are quick", async ({ page }) => {
     expect(await selectorsOf(page)).toEqual([selector, "#new"]);
 });
 
+test("New pages with an ID that starts with # are shown", async ({ page }) => {
+    await goto(page, "#new");
+    await page.locator(".of-input").fill("New");
+    await page.click(".of-apply");
+    await expect(page.locator("article[id='#new']")).toBeVisible();
+
+    const chooser = page.waitForEvent("filechooser");
+    await page.evaluate(() =>
+        document.querySelector<HTMLElement>(".of-upload")!.click()
+    );
+    await (
+        await chooser
+    ).setFiles({
+        name: "#1.txt",
+        mimeType: "text/plain",
+        buffer: Buffer.from("text")
+    });
+    await expect(page.locator("article[id='#1.txt']")).toBeVisible();
+});
+
 test("Pages with an ID that starts with # are shown", async ({ page }) => {
     await setUp(page, "old-id", ["#old-id p"]);
     await changeId(page, "#h");
