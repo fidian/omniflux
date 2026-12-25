@@ -83,16 +83,34 @@ const markdowns: [string, ...string[]][] = [
     ["[**bold**](https://x.y/)", "https://x.y/"],
     // Labels that would end a wiki link early
     ["[a]](#p)", "#p"],
+    ["[a]](#a)", "#a"],
     ["[a]]b](#p)", "#p"],
     ["[[a-b|a|b]]", "#a-b"],
     ["[[p|C:\\\\]]", "#p"],
     // Text that looks like a link or a checkbox
     ["\\[[p]] and \\[[ -f x ]]"],
     ["- \\[x] a\n- [x] b\n- [ ] \\[[c]]"],
+    ["- \\[X] a\n- \\[ ] b"],
+    ["[\\[](#) b [[p]]", "#", "#p"],
+    ["\\[[[a-b|a]] b", "#a-b"],
     // Images
     ["![x](#)"],
     ["![a]b](c) [![d](e)](u)", "u"],
     ["![C:\\](c)"],
+    ["![a  b\u00a0\u00a0c `d`](i)"],
+    ["[![Logo | Company](i.png)](u)", "u"],
+    ["[![C:\\dir <x> [y  z\u00a0](i)](u) ]\\](v)", "u"],
+    ["[![[](i)](u) [[p]]", "u", "#p"],
+    ["[[p|![[a | b](i)]] c", "#p"],
+    [
+        "| [![a \\| [b](i)](u) | [[p\\|![C:\\\\| b](i)]] |\n| ------------------ | -------------------- |\n| c                  | d                    |",
+        "u",
+        "#p"
+    ],
+    // Links and images after an address without a host
+    ["https://[t](u)", "u"],
+    ["https://[[p]] https://![i](j)", "#p"],
+    ["https://[::1]/a [t](u)", "https://[::1]/a", "u"],
     // Punctuation around addresses
     ["https://a.b/c- https://a.b/c_", "https://a.b/c-", "https://a.b/c_"],
     ["((https://a.b/p)).", "https://a.b/p"],
@@ -154,7 +172,16 @@ const saved: [string, string, ...string[]][] = [
     // Image texts have no escapes
     [
         '<img src="i" alt="a](b\n\n<x-a>c</x-a>" title="t">',
-        "![a] (b <x-a>c</x-a>](i)"
+        "![a] (b  <x-a>c</x-a>](i)"
+    ],
+    [
+        '<a href="u"><img src="i" alt="a]b `c`&#10;d](e" title="t"></a>',
+        "[![a b  c  d (e](i)](u)",
+        "u"
+    ],
+    [
+        '<svg width="1" height="1"><title>a](b\nc</title><image id="of-image-1" width="1" height="1" href="data:image/png;id=of-image-1;width=1;height=1;base64,AAAA"></image></svg>',
+        "![a] (b c](data:image/png;id=of-image-1;width=1;height=1;base64,AAAA)"
     ]
 ];
 
@@ -180,7 +207,7 @@ test("Pages stay the same when applied often", async ({ page }) => {
             expect(result.markdown).toEqual(same(markdown));
             expect(new Set(result.html.slice(1)).size).toBe(1);
 
-            if (!html.includes("<img")) {
+            if (!/<img|<svg/.test(html)) {
                 expect(result.html[5]).toContain(
                     hrefs.length ? `href="${hrefs[0]}"` : html
                 );
@@ -193,6 +220,27 @@ test("Pages stay the same when applied often", async ({ page }) => {
     }
 
     expect(await page.evaluate(() => "hacked" in window)).toBe(false);
+});
+
+test("Labels that are the address have no formatting", async ({ page }) => {
+    await goto(page, "often");
+    const links = [
+        ["https://x.y/\\**b**\\[", "https://x.y/\\**b**["],
+        ["u**b**\\`", "u**b**%60", "u**b**`"],
+        ["!x*a*\\@c.d", "mailto:!x*a*\\@c.d", "!x*a*\\@c.d"]
+    ];
+
+    for (const [label, href, text = href] of links) {
+        const markdown = `[${label}](${href})`;
+        const result = await applyOften(page, { markdown });
+        expect(result.markdown).toEqual(same(markdown));
+        expect(result.hrefs).toEqual([href]);
+        expect(await page.locator("article#often a").innerHTML()).toBe(text);
+    }
+
+    // The same text with another address has formatting
+    await applyOften(page, { markdown: "[u**b**](v)" });
+    await expect(page.locator("article#often a b")).toHaveText("b");
 });
 
 test("Links to the main page can have any label", async ({ page }) => {
@@ -247,6 +295,26 @@ test("Image references to any page ID stay the same", async ({ page }) => {
         await expect(page.locator("article#often x-a")).toHaveCount(0);
     }
     expect(await page.evaluate(() => "hacked" in window)).toBe(false);
+});
+
+test("Image references only show the image of their page", async ({ page }) => {
+    await goto(page, "often");
+    await page.evaluate(() => {
+        const image = (id: string) =>
+            `<svg width="1" height="1"><title>i</title><image id="of-image-${id}" width="1" height="1" href="data:image/png;base64,AAAA"/></svg>`;
+        document.querySelector("article.index")!.innerHTML = image("main");
+        const other = document.createElement("article");
+        other.id = "other";
+        other.innerHTML = image("other");
+        document.querySelector(".of-articles")!.prepend(other);
+    });
+    const missing = await applyOften(page, { markdown: "![x](#missing)" });
+    expect(missing.markdown).toEqual(same("![x](#missing)"));
+    expect(missing.html[5]).not.toContain("of-image-");
+
+    const main = await applyOften(page, { markdown: "![x](#)" });
+    expect(main.markdown).toEqual(same("![x](#)"));
+    expect(main.html[5]).toContain('href="#of-image-main"');
 });
 
 test("Pasted links never turn into code", async ({ page }) => {

@@ -538,9 +538,9 @@ const linksToArticles = (linkList) => {
  * @type {(label: string, attrs: { href: string }) => HTMLElement}
  */
 const mdLink = (label, attrs) => {
-    label = label.replace(/(\\\\)+$/, (pairs) => pairs.slice(pairs.length / 2));
+    label = label.replace(/\\\\(?=(\\\\)*$)/g, "\\");
     const plain = /** @type {string[]} */ (
-        processRules(label, inlineRules.slice(0, 1), true)
+        processRules(label, [inlineRules[0]], true)
     ).join("");
     const link = dom(
         "a",
@@ -742,8 +742,12 @@ const inlineRules = [
                 ...(href.startsWith("data:") ? { download: txt } : {})
             })
     ],
-    // A backslash ends addresses, because it can be an escape
-    [/(?<!\=["'])https?\:\/\/[^\s`\\]+/i, (url) => autolink(url)],
+    // A backslash ends addresses, because it can be an escape. Links and images
+    // directly after the slashes are not part of an address, but [::1] is.
+    [
+        /(?<!\=["'])https?\:\/\/(?!!?\[[^\]]*\][(\]])[^\s`\\]+/i,
+        (url) => autolink(url)
+    ],
     [
         // Only try at the start of a word to stay fast with embedded files
         /(?<![^\s<>[\]`\\])[^\s<>[\]`\\]+@[^\s<>[\]`\\]+/,
@@ -1004,28 +1008,28 @@ const oneLine = (md) => md.replace(/\s*\n\s*/g, " ");
 
 /**
  * Encode control characters and line breaks, which could start a new block.
- * @type {(url: string) => string}
- */
-const cleanUrl = (url) => url.replace(/[\0-\x1f\u2028\u2029]/g, encodeChar);
-
-/**
- * Encode an address when it would end early or start inline code.
+ * Encode parentheses and backticks when the address would end early or start
+ * inline code.
  * @type {(url: string | null) => string}
  */
 const mdUrl = (url) =>
-    /^[^()`]+(\([^()`]*\)[^()`]*)*$/.test(url || "")
-        ? cleanUrl(url || "")
-        : cleanUrl(url || "").replace(/[()`]/g, encodeChar);
+    (url || "").replace(
+        /^[^()`]+(\([^()`]*\)[^()`]*)*$/.test(url || "")
+            ? /[\0-\x1f\u2028\u2029]/g
+            : /[\0-\x1f\u2028\u2029()`]/g,
+        encodeChar
+    );
 
 /**
- * Image texts have no escapes, so remove what would end them. Link labels also
- * can't have images whose text has brackets or backticks.
+ * Image texts have no escapes, so change line breaks and what would end the
+ * text to spaces. In link labels, that is any closing bracket or backtick.
  * @type {(el: Element, text?: string | null) => string}
  */
 const mdAlt = (el, text) =>
-    el.closest("a")
-        ? plainLabel(text || "")
-        : (text || "").replace(/\s+/g, " ").replace(/\]\(/g, "] (");
+    (text || "").replace(
+        el.closest("a") ? /(?!.)\s|[\]`]/g : /(?!.)\s|(?<=\])(?=\()/g,
+        " "
+    );
 
 /**
  * Make backticks that are longer than any in the content.
@@ -1162,19 +1166,15 @@ const html2MdConversions = [
         /^LI$/,
         (add, currentNode) => {
             const parent = /** @type {Element} */ (currentNode.parentElement);
-            let prefix =
+            const prefix =
                 parent.tagName === "OL"
                     ? `${[...parent.children].filter((node) => node.tagName === "LI").indexOf(currentNode) + 1}. `
                     : "- ";
-            const content = oneLine(html2Md(currentNode, true));
-
-            // Text that looks like a checkbox
-            if (
-                /^\[[ x]\] /i.test(content) &&
-                !querySelector("input", currentNode)
-            ) {
-                prefix += "\\";
-            }
+            // Escape text that looks like a checkbox
+            const content = oneLine(html2Md(currentNode, true)).replace(
+                /^(?=\[[ x]\] )/i,
+                querySelector("input", currentNode) ? "" : "\\"
+            );
 
             add(`${prefix}${content}\n`, true);
         }
@@ -1356,7 +1356,7 @@ const escapeMarked = (md) =>
     md
         .replace(/((?:\0\\)+)(?=\0?[<[\]`!])/g, "$1$1")
         .replace(
-            /^([ >]*)\0(?=<[a-z][a-z0-9]*-)|\0(?=`|!\0?\[|\[\0\[|\]\(|\[.*[^\0]\]\()/gim,
+            /^([ >]*)\0(?=<[a-z][a-z0-9]*-)|\0(?=`|!\0?\[|\[\0?\[|\]\(|\[(?:.*[^\0])?\]\()/gim,
             "$1\\"
         )
         .replace(/\0/g, "");
