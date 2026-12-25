@@ -749,8 +749,9 @@ const inlineRules = [
         (url) => autolink(url)
     ],
     [
-        // Only try at the start of a word to stay fast with embedded files
-        /(?<![^\s<>[\]`\\])[^\s<>[\]`\\]+@[^\s<>[\]`\\]+/,
+        // Only try at the start of a word to stay fast with embedded files.
+        // Text with :// or www. is another address, like ssh://user@host.
+        /(?<![^\s<>[\]`\\:/])[^\s<>[\]`\\:/]+@(?<!(:\/\/|\bwww\.)\S*)(?!\S*:\/\/)[^\s<>[\]`\\]+/i,
         (email) => autolink(email, "mailto:")
     ]
 ];
@@ -1096,6 +1097,10 @@ const html2MdConversions = [
                 // the end. They have no escapes. Markdown for other elements
                 // would become part of the address.
                 const plain = currentNode.textContent;
+                const auto = dom(
+                    "a",
+                    processRules(plain, inlineRules.slice(-2), true)
+                ).firstElementChild;
                 let after = "";
                 /** @type {any} */
                 let next = currentNode;
@@ -1109,11 +1114,8 @@ const html2MdConversions = [
                 }
 
                 add(
-                    href ===
-                        (/^https?:/i.test(plain) ? "" : "mailto:") + plain &&
-                        /^(https?:\/\/[^\s`\\]+|(?![@\p{Ps}\p{Pi}\p{Pf}"'])[^\s<>[\]`\\]+@[^\s<>[\]`\\]+)$/iu.test(
-                            plain
-                        ) &&
+                    auto?.textContent === plain &&
+                        getAttribute(auto, "href") === href &&
                         /(^|\s)([^\P{Ps}[]|[\p{Pi}\p{Pf}"'])*\[?$/u.test(
                             currentNode.previousSibling?.textContent || ""
                         ) &&

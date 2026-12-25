@@ -113,6 +113,19 @@ const markdowns: [string, ...string[]][] = [
     // An @ at the end of an address
     ["https://social.example/@ b", "https://social.example/@"],
     ["a@ (b@)."],
+    // Real email addresses next to punctuation
+    [
+        "(a@b.c), 'a@b.c': a@b.c;",
+        "mailto:a@b.c",
+        "mailto:a@b.c",
+        "mailto:a@b.c"
+    ],
+    ["a@www.b.c **a@b.c**", "mailto:a@www.b.c", "mailto:a@b.c"],
+    ["Email:[a@b.c](mailto:a@b.c)", "mailto:a@b.c"],
+    // Other addresses with an @ are not email addresses
+    ["(www.a.b/@x) www.a@b.c a.b/@x"],
+    ["ssh://git@a.b/c (ftp://a:b@c.d) git+ssh://a/b@c.d"],
+    ["a@b.c,[https://a.b/@x](https://a.b/@x)", "https://a.b/@x"],
     ["[http://[::1]]", "http://[::1]"],
     // Links and images after an address without a host
     ["https://[t](u)", "u"],
@@ -259,6 +272,53 @@ test("Labels that are the address have no formatting", async ({ page }) => {
     // The same text with another address has formatting
     await applyOften(page, { markdown: "[u**b**](v)" });
     await expect(page.locator("article#often a b")).toHaveText("b");
+});
+
+test("Web addresses with an @ are not email addresses", async ({ page }) => {
+    await goto(page, "often");
+    const urls = [
+        "https://a.b/@x",
+        "https://a.b/@x@c.d",
+        "https://user@host.example/"
+    ];
+    const around = [
+        ["(", ")"],
+        ["[", "]"],
+        ['"', '"'],
+        ["'", "',"],
+        ["“", "”."],
+        ["«", "»"],
+        ["（", "）。"],
+        ["<", " >"],
+        ["*", "*"],
+        ["**(", ")**"],
+        ["~~", "~~"],
+        ["Mastodon:", ""],
+        ["me/", "!"],
+        ["a@b.c,", ";"]
+    ];
+
+    for (const url of urls) {
+        for (const [before, after] of around) {
+            const markdown = before + url + after;
+            await test.step(markdown, async () => {
+                const result = await applyOften(page, { markdown });
+                expect(result.hrefs).toEqual([url]);
+                expect(new Set(result.html).size).toBe(1);
+                expect(new Set(result.markdown).size).toBe(1);
+            });
+        }
+    }
+
+    // Links that were saved as email addresses keep their address
+    for (const text of ["Mastodon:https://a.b/@x", "www.a.b/@x"]) {
+        const { hrefs, html, markdown } = await applyOften(page, {
+            html: `<p><a href="mailto:${text}">${text}</a></p>`
+        });
+        expect(hrefs).toEqual(["mailto:" + text]);
+        expect(html[5]).toContain(`href="mailto:${text}"`);
+        expect(markdown).toEqual(same(`[${text}](mailto:${text})`));
+    }
 });
 
 test("Links to the main page can have any label", async ({ page }) => {
