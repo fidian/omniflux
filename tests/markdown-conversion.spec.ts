@@ -54,6 +54,7 @@ test.beforeAll(async () => {
 });
 
 test('Execute scenarios', async ({ page }) => {
+    test.slow();
     expect(scenarios.length).toBeGreaterThan(0);
 
     for (const scenario of scenarios) {

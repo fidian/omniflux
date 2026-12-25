@@ -90,6 +90,12 @@ const code: Record<string, [string, number?]> = {
     iframe: ['<iframe srcdoc="<script>parent.hacked=1</script>"></iframe>'],
     object: ["<object data=javascript:hacked=1></object>"],
     embed: ["<embed src=javascript:hacked=1>"],
+    "object without javascript": ["<object data=x></object>"],
+    "embed without javascript": ["<embed src=x>"],
+    noembed: ["<noembed>a</noembed>"],
+    noframes: ["<noframes>a</noframes>"],
+    xmp: ["<xmp>a</xmp>"],
+    plaintext: ["<plaintext>a"],
     refresh: ['<meta http-equiv="refresh" content="999;url=x">'],
     base: ["<base target=x>"],
     template: [
@@ -104,8 +110,15 @@ const code: Record<string, [string, number?]> = {
     "link that is copied as HTML": [
         '<style id="s"><a href="javascript&colon;hacked=1">a</a></style><x-a data-of-transclude="#s"></x-a>'
     ],
+    "frame that is copied as HTML": [
+        '<style id="s"><iframe src=x></iframe></style><x-a data-of-transclude="#s"></x-a>'
+    ],
+    "plain javascript link that is copied as HTML": [
+        '<style id="s"><a href="javascript:hacked=1">a</a></style><x-a data-of-transclude="#s"></x-a>'
+    ],
     "comment copied into a style": [
-        '<p id="s"><!--</style><img src=x onerror=hacked=1>--></p><style data-of-transclude="#s"></style>'
+        '<p id="s"><!--</style><img src=x onerror=hacked=1>--></p><style data-of-transclude="#s"></style>',
+        2
     ],
     "link with a line break that is copied as HTML": [
         '<style id="s"><a href="java\nscr\tipt\n:hacked=1">a</a></style><x-a data-of-transclude="#s"></x-a>'
@@ -115,6 +128,35 @@ const code: Record<string, [string, number?]> = {
     ],
     "refresh that is copied as HTML": [
         '<style id="s"><meta http-equiv="refresh" content="999;url=x"></style><x-a data-of-transclude="#s"></x-a>'
+    ],
+    "comment with a tag": [
+        '<p id="s"><!--</style><img src=x onerror=hacked=1>--></p>'
+    ],
+    "comment in SVG": [
+        "<svg><desc><!--</desc><img src=x onerror=hacked=1>--></desc></svg>"
+    ],
+    ...Object.fromEntries(
+        [
+            "<style>",
+            "<template>",
+            "<noscript>",
+            "<noembed>",
+            "<noframes>",
+            "<xmp>",
+            "<plaintext>",
+            "<x-a data-of-transclude=h1>",
+            "</p>",
+            "<!--"
+        ].map((tag): [string, [string, number]] => [
+            `${tag} in a style`,
+            [`<style id="s">${tag}</style>`, tag === "<!--" ? 2 : 1]
+        ])
+    ),
+    "HTML in an SVG style": [
+        '<svg><style><a title="</style><img src=x onerror=hacked=1>"/></style></svg>'
+    ],
+    "attribute that ends a title": [
+        '<svg><title><b title="</title><img src=x onerror=hacked=1>"></b></title></svg>'
     ],
     // Inputs replace properties and methods of their form
     "form that hides its attributes": [
@@ -155,6 +197,14 @@ for (const [name, [html, count = 1]] of Object.entries(code)) {
     });
 }
 
+test("Import asks about code on the article itself", async ({ page }) => {
+    await goto(page);
+    const before = await content(page);
+    const html = '<article id="imported" onclick="hacked=1">a</article>';
+    expect(await importWiki(page, html, false)).toEqual([question(1)]);
+    expect(await content(page)).toEqual(before);
+});
+
 test("Import asks about scripts outside of articles and counts all", async ({
     page
 }) => {
@@ -172,6 +222,46 @@ test("Import does not ask about code that is not copied", async ({ page }) => {
     expect(await importWiki(page, html)).toEqual([]);
     await expect(page.locator(imported)).toHaveText("text");
     await expect(page.locator("script.of-core")).toHaveCount(1);
+    expect(await page.evaluate(() => "hacked" in window)).toBe(false);
+});
+
+test("Copied text never becomes code", async ({ page }) => {
+    const hack = '<img src=x onerror="window.hacked=1">';
+    const sources = [
+        `<style>${hack}</style>`,
+        `<!--</style></desc></title>${hack}-->`,
+        `<p title="</style></title></textarea>${hack.replace(/"/g, "'")}">p</p>`,
+        `<svg><style><![CDATA[${hack}]]></style></svg>`,
+        "<script>window.hacked=1</script>"
+    ];
+    const targets = [
+        "<x-a T></x-a>",
+        "<svg T></svg>",
+        "<svg><desc T></desc><g T></g></svg>",
+        "<math><mtext T></mtext><mi T></mi></math>"
+    ];
+    const html = article(
+        sources
+            .map(
+                (source, i) =>
+                    `<x-s id="s${i}">${source}</x-s>` +
+                    targets
+                        .join("")
+                        .replace(/T(?=>)/g, `data-of-transclude="#s${i}"`)
+            )
+            .join("")
+    );
+    await goto(page);
+    expect(await importWiki(page, html)).toHaveLength(1);
+    // Copying happens when an edit is applied
+    await page.evaluate(() => (location.hash = "other"));
+    await page.locator(".of-input").fill("# Other");
+    await page.click(".of-apply");
+    await expect(
+        page.locator("[data-of-transclude='#s0'] style").first()
+    ).toBeAttached();
+
+    await expect(page.locator(`${imported} img`)).toHaveCount(0);
     expect(await page.evaluate(() => "hacked" in window)).toBe(false);
 });
 
@@ -203,7 +293,7 @@ test("Import does not ask about pages without code", async ({ page }) => {
     await page
         .locator(".of-input")
         .fill(
-            '# Learn onclick="x" <script>\n\n`<img onerror=x>` [javascript:](https://example.com/?a=1&onload=2) ![JavaScript: The Good Parts](a.png)\n\n```\n<script>javascript:1</script>\n```\n\n- [x] done\n\n[f.html](data:text/html;base64,AAAA)\n\n<raw-html><p style="color:red" data-of-transclude="title"></p><style>p{background:url("data:image/svg+xml,<svg xmlns=\'http://www.w3.org/2000/svg\'><path d=\'M0 0\'/></svg>");&.a{color:red}}</style></raw-html>'
+            '# Learn onclick="x" <script>\n\n`<img onerror=x>` [javascript:](https://example.com/?a=1&onload=2) ![JavaScript: The Good Parts](a.png)\n\n```\n<script>javascript:1</script>\n```\n\n- [x] done\n\n[f.html](data:text/html;base64,AAAA)\n\n<raw-html><p style="color:red" data-of-transclude="title"></p><style>p{background:url("data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\'%3E%3C/svg%3E");&.a{color:red}}</style></raw-html>'
         );
     await page.click(".of-apply");
     await expect(page.locator("article#sample")).toBeVisible();

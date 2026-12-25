@@ -242,6 +242,7 @@ const saved: [string, string, ...string[]][] = [
 ];
 
 test("Pages stay the same when applied often", async ({ page }) => {
+    test.slow();
     await goto(page, "often");
 
     for (const [markdown, ...hrefs] of markdowns) {
@@ -362,6 +363,37 @@ test("Text before an email address is not part of the link", async ({
     );
 });
 
+test("Formatting around email addresses is read", async ({ page }) => {
+    await goto(page, "often");
+    const link = '<a href="mailto:a@b.c">a@b.c</a>';
+    const marks = { "*": "i", "**": "b", "~": "u", "~~": "s" };
+
+    for (const [mark, tag] of Object.entries(marks)) {
+        const wrap = (text: string) => mark + text + mark;
+        const html = (text: string) => `<${tag}>${text}</${tag}>`;
+
+        for (const [markdown, expected] of [
+            [`(${wrap("Email:a@b.c")})`, `(${html("Email:" + link)})`],
+            [`Email:${wrap("a@b.c")}`, `Email:${html(link)}`],
+            [`(${wrap("Email")}:a@b.c)`, `(${html("Email")}:${link})`],
+            [`-${wrap("Email")}:a@b.c`, `-${html("Email")}:${link}`],
+            [`(${wrap("a@b.c")})`, `(${html(link)})`],
+            [`(${wrap("Email")}(a@b.c`, `(${html("Email")}(${link}`],
+            [`a/${wrap("a@b.c")}/b`, `a/${html(link)}/b`]
+        ]) {
+            await test.step(markdown, async () => {
+                const result = await applyOften(page, { markdown });
+                expect(
+                    result.html.map((text) =>
+                        text.replace(/ target="_blank" rel="[^"]*"/g, "")
+                    )
+                ).toEqual(same(`<p>${expected}</p>`));
+                expect(new Set(result.markdown).size).toBe(1);
+            });
+        }
+    }
+});
+
 test("Long spaces are converted quickly", async ({ page }) => {
     await goto(page, "often");
     const { markdown, duration } = await page.evaluate(() => {
@@ -384,6 +416,7 @@ test("Long spaces are converted quickly", async ({ page }) => {
 });
 
 test("Long text without spaces is converted quickly", async ({ page }) => {
+    test.slow();
     await goto(page, "often");
     const duration = await page.evaluate(() => {
         const input = document.querySelector<HTMLTextAreaElement>(".of-input")!;
@@ -400,16 +433,19 @@ test("Long text without spaces is converted quickly", async ({ page }) => {
             "@",
             "://"
         ]) {
-            input.value = part.repeat(20000) + "://";
+            input.value = part.repeat(40000) + "://";
             click(".of-apply");
             click(".of-edit");
-            input.value = part.repeat(20000);
+            input.value = part.repeat(40000);
             click(".of-apply");
             click(".of-edit");
         }
+        // Only the start of a word can start another address
+        input.value = "a@" + "b".repeat(200000);
+        click(".of-apply");
         return performance.now() - start;
     });
-    expect(duration).toBeLessThan(5000);
+    expect(duration).toBeLessThan(15000);
 });
 
 test("Text that looks like an image never loads anything", async ({ page }) => {

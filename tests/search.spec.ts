@@ -125,6 +125,7 @@ test("Search finds words in all languages", async ({ page }) => {
         "ри",
         "łódź",
         "zlutoucky",
+        "ŁÓ",
         "NAÏVE",
         "Café",
         "한국",

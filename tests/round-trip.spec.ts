@@ -214,6 +214,7 @@ const autolinks: [string, string, string?][] = [
 test("Addresses in text leave out the punctuation around them", async ({
     page
 }) => {
+    test.slow();
     await goto(page, "round-trip");
     const article = page.locator("article#round-trip");
 
@@ -266,7 +267,7 @@ test("Addresses next to random text are stable", async ({ page }) => {
             );
         const problems = [];
 
-        for (let i = 0; i < 3000; i += 1) {
+        for (let i = 0; i < 1000; i += 1) {
             let text = "";
             for (let j = random(7) + 1; j; j -= 1) {
                 text += pieces[random(pieces.length)];

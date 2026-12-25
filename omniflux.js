@@ -34,6 +34,8 @@ const win = window;
 const doc = document;
 // Elements made here can't run code or load anything until added to the page
 const inertDoc = doc.implementation.createHTMLDocument();
+// Browsers update every range on each change, so many of them would be slow
+const copyRange = doc.createRange();
 const pathname = location.pathname;
 const svgns = "http://www.w3.org/2000/svg";
 const linkAttributes = {
@@ -752,8 +754,9 @@ const inlineRules = [
         // Only try at the start of a word to stay fast with embedded files.
         // Words with :// or www. before the @ are other addresses, like
         // ssh://user@host. Text up to a colon or slash, and from the start of
-        // another address or image, is not part of the email address.
-        /(?<![^\s<>[\]`\\])(?![^\s<>[\]`\\@]*(?::\/\/|\bwww\.))([^\s<>[\]`\\@]*[:/]|)([^\s<>[\]`\\@:/]+@(?:(?!\b\w+:\/\/|!\[)[^\s<>[\]`\\])+)/i,
+        // another address or image, is not part of the email address. Neither
+        // is formatting before the @.
+        /(?<![^\s<>[\]`\\])(?![^\s<>[\]`\\@]*(?::\/\/|\bwww\.))([^\s<>[\]`\\@*~]*[:/]|)([^\s<>[\]`\\@:/*~]+@(?:(?!\b\w+:\/\/|!\[)[^\s<>[\]`\\])+)/i,
         (_, before, email) => [before, autolink(email, "mailto:")]
     ]
 ];
@@ -1337,7 +1340,8 @@ const html2MdConversions = [
  * Fill elements that have data-of-transclude. "selector" copies the source's
  * HTML and "selector@attr" copies one attribute, removing it when the source
  * lacks it. Clearing empties whichever one is copied. The chain lists sources
- * being copied, which stops content from including itself.
+ * being copied, which stops content from including itself. Nodes are cloned,
+ * because reading their HTML again in another element could turn text into code.
  * @type {(root?: HTMLElement, clear?: boolean, chain?: Element[]) => void}
  */
 const transclude = (root, clear, chain = []) =>
@@ -1357,7 +1361,8 @@ const transclude = (root, clear, chain = []) =>
                 ? el.removeAttribute(attr)
                 : el.setAttribute(attr, value);
         } else if (source && !source.contains(el) && !chain.includes(source)) {
-            el.innerHTML = source.innerHTML;
+            copyRange.selectNodeContents(source);
+            el.replaceChildren(copyRange.cloneContents());
             transclude(el, false, [...chain, source]);
         } else {
             el.innerHTML = "";
@@ -2111,9 +2116,9 @@ on(".of-change-id", "click", () => {
 
 /**
  * Whether an element can run code, either right away or after saving and
- * opening the wiki. This includes elements whose content the browser may read
- * differently later, which could hide code. Styles are searched as text because
- * transclusion can copy that text into another element as HTML.
+ * opening the wiki. This includes content that the browser may read differently
+ * after saving, which could hide code: elements with special content, tags in
+ * styles, and attributes that could end a <title> or <textarea>.
  *
  * Inputs in a form can replace its properties, like <input name="attributes">.
  * A copy without content only has the real ones.
@@ -2123,14 +2128,11 @@ const canRunCode = (el, copy = inertDoc.importNode(el)) =>
     copy.matches(
         "script,iframe,object,embed,base,meta,template,noscript,noembed,noframes,xmp,plaintext,style[data-of-transclude]"
     ) ||
-    (copy.matches("style") &&
-        // Browsers ignore line breaks and tabs in "javascript:"
-        /<(script|iframe|object|embed|base|meta)|[\s"'/]on\w+\s*=|s\s*c\s*r\s*i\s*p\s*t\s*:|&(#|\w+;)/i.test(
-            el.textContent
-        )) ||
+    (copy.matches("style") && /<[a-z!/]/i.test(el.innerHTML)) ||
     [...copy.attributes].some(
         ({ name, value }) =>
             /^on./.test(name) ||
+            /<\/t/i.test(value) ||
             (!/^(alt|title)$/.test(name) &&
                 // Browsers ignore whitespace here. SVG animations have lists.
                 /(^|;)javascript:/i.test(value.replace(/[\0- ]/g, "")))
@@ -2150,11 +2152,17 @@ on(".of-import", "click", () => {
             // Only check what is copied. That excludes OmniFlux's own script,
             // but not scripts in an article that pretend to be it.
             const count = [
-                ...querySelectorAll(
-                    "article,article *,style:not(.of-core),script:not(.of-core)",
-                    importedDoc
+                ...[
+                    ...querySelectorAll(
+                        "article,article *,style:not(.of-core),script:not(.of-core)",
+                        importedDoc
+                    )
+                ].filter((el) => canRunCode(el)),
+                // Comments with tags could end early after saving
+                ...[...querySelectorAll("article", importedDoc)].flatMap(
+                    (el) => el.outerHTML.match(/<!--((?!-->)[^])*?</g) || []
                 )
-            ].filter((el) => canRunCode(el)).length;
+            ].length;
 
             if (
                 count &&
