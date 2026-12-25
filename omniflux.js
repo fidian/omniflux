@@ -600,7 +600,7 @@ const autolink = (text, prefix = "") => {
     const url = trimUrl(text.slice(start));
 
     // Only punctuation is left of the address
-    return /^(@|https?:\/\/$|[^@]+@$)/i.test(url)
+    return (prefix ? /^(@|[^@]+@$)/ : /^[^/]+\/\/$/).test(url)
         ? text
         : [
               text.slice(0, start),
@@ -745,7 +745,7 @@ const inlineRules = [
     // A backslash ends addresses, because it can be an escape. Links and images
     // directly after the slashes are not part of an address, but [::1] is.
     [
-        /(?<!\=["'])https?\:\/\/(?!!?\[[^\]]*\][(\]])[^\s`\\]+/i,
+        /(?<!\=["'])https?\:\/\/(?!!?\[(\[|[^\]]*\]+\())[^\s`\\]+/i,
         (url) => autolink(url)
     ],
     [
@@ -1021,15 +1021,29 @@ const mdUrl = (url) =>
     );
 
 /**
- * Image texts have no escapes, so change line breaks and what would end the
- * text to spaces. In link labels, that is any closing bracket or backtick.
+ * Check if a link can be written as [[id|text]], which text could end early.
+ * @type {(href: string | null, text: string) => boolean}
+ */
+const isPageLink = (href, text) =>
+    !!href?.[1] && href === "#" + name2Id(href) && !/\](\0?\]|$)/.test(text);
+
+/**
+ * Image texts have no escapes, so change line breaks to spaces and separate or
+ * replace what would end the text. In a label, that is any closing bracket or
+ * backtick. In a page link, it is only what ends the text or the page link.
  * @type {(el: Element, text?: string | null) => string}
  */
-const mdAlt = (el, text) =>
-    (text || "").replace(
-        el.closest("a") ? /(?!.)\s|[\]`]/g : /(?!.)\s|(?<=\])(?=\()/g,
+const mdAlt = (el, text) => {
+    const link = el.closest("a");
+    return (text || "").replace(
+        !link
+            ? /(?!.)\s|(?<=\])(?=\()/g
+            : isPageLink(getAttribute(link, "href"), link.textContent)
+              ? /(?!.)\s|(?<=\])(?=[(\]]|$)/g
+              : /(?!.)\s|[\]`]/g,
         " "
     );
+};
 
 /**
  * Make backticks that are longer than any in the content.
@@ -1075,7 +1089,7 @@ const html2MdConversions = [
                 add(text);
             } else if (id && id === name2Id(text) && !/[|\]]/.test(text)) {
                 add(`[[${text}]]`);
-            } else if (id && id === name2Id(id) && !/\](\0?\]|$)/.test(text)) {
+            } else if (isPageLink(href, text)) {
                 add(`[[${id}|${text}]]`);
             } else {
                 // Autolinks continue until whitespace, without punctuation at

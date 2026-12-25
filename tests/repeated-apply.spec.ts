@@ -107,8 +107,16 @@ const markdowns: [string, ...string[]][] = [
         "u",
         "#p"
     ],
+    // Page links only end at ]]
+    ["[[p|![Fig [1] x](i)]]", "#p"],
+    ["[[p|![`a` b`](i)]] `c`", "#p"],
+    // An @ at the end of an address
+    ["https://social.example/@ b", "https://social.example/@"],
+    ["a@ (b@)."],
+    ["[http://[::1]]", "http://[::1]"],
     // Links and images after an address without a host
     ["https://[t](u)", "u"],
+    ["https://[t]](u)", "u"],
     ["https://[[p]] https://![i](j)", "#p"],
     ["https://[::1]/a [t](u)", "https://[::1]/a", "u"],
     // Punctuation around addresses
@@ -178,6 +186,16 @@ const saved: [string, string, ...string[]][] = [
         '<a href="u"><img src="i" alt="a]b `c`&#10;d](e" title="t"></a>',
         "[![a b  c  d (e](i)](u)",
         "u"
+    ],
+    [
+        '<a href="#p"><img src="i" alt="a]]b](c]" title="t"></a>',
+        "[[p|![a] ]b] (c] ](i)]]",
+        "#p"
+    ],
+    [
+        '<a href="#p">x]]<img src="i" alt="a]b" title="t"></a>',
+        "[x]]![a b](i)](#p)",
+        "#p"
     ],
     [
         '<svg width="1" height="1"><title>a](b\nc</title><image id="of-image-1" width="1" height="1" href="data:image/png;id=of-image-1;width=1;height=1;base64,AAAA"></image></svg>',
