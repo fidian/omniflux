@@ -1729,7 +1729,13 @@ on(".of-autosave", "click", async () => {
 on(".of-autoput", "click", () => {
     autoput = !autoput;
     setFlag("autoput", autoput);
-    queueSave(autoputAction);
+
+    if (autoput) {
+        queueSave(autoputAction);
+    } else {
+        // An upload that is running will finish
+        waitingSaves.delete(autoputAction);
+    }
 });
 
 // Cancel editing
