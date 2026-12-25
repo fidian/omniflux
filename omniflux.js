@@ -1913,6 +1913,27 @@ on(".of-change-id", "click", () => {
                 querySelectorAll(`a[href="#${cssEscape(currentId)}"]`).forEach(
                     (a) => a.setAttribute("href", `#${newId}`)
                 );
+                // Selectors may have the ID as #id or [href="#id"], possibly
+                // with escapes. An @ would end the selector.
+                const link = dom("a", "", {
+                    id: currentId,
+                    href: `#${currentId}`
+                });
+                const selector = `#${cssEscape(newId).replaceAll("\\@", "\\40 ")}`;
+                querySelectorAll("[data-of-transclude]").forEach((el) => {
+                    el.dataset.ofTransclude = /** @type {string} */ (
+                        el.dataset.ofTransclude
+                    ).replace(
+                        /\[href=(["'])(?:\\.|[^\\"'])*\1\]|(["'])(?:\\.|.)*?\2|\\.|#(?:\\[\da-f]{1,6}\s?|\\.|[-\w]|[^\0-\x7f])+/gis,
+                        (part) =>
+                            CSS.supports(`selector(${part})`) &&
+                            link.matches(part)
+                                ? part[0] === "#"
+                                    ? selector
+                                    : `[href="${selector}"]`
+                                : part
+                    );
+                });
                 currentId = newId;
                 location.hash = newId;
                 solidifyState();
