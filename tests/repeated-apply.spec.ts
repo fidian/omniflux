@@ -1,0 +1,194 @@
+import { goto } from "./util";
+import { test, expect, type Page } from "@playwright/test";
+
+type Result = { markdown: string[]; html: string[]; hrefs: string[] };
+
+/**
+ * Opens and applies a page several times without changing anything. Starts from
+ * Markdown, or from HTML as an older wiki could have saved it.
+ */
+function applyOften(page: Page, start: { markdown?: string; html?: string }) {
+    return page.evaluate(({ markdown, html }) => {
+        const input = document.querySelector<HTMLTextAreaElement>(".of-input")!;
+        const click = (selector: string) =>
+            document.querySelector<HTMLElement>(selector)!.click();
+        const article = () => document.querySelector("article#often")!;
+        const result: Result = { markdown: [], html: [], hrefs: [] };
+
+        if (!document.body.classList.contains("of-edit-flag")) {
+            click(".of-edit");
+        }
+
+        input.value = markdown ?? "x";
+        click(".of-apply");
+        if (html) article().innerHTML = html;
+        result.hrefs = [...article().querySelectorAll("a")].map((a) =>
+            a.getAttribute("href")!
+        );
+
+        for (let i = 0; i < 6; i += 1) {
+            result.html.push(article().innerHTML.trim());
+            click(".of-edit");
+            result.markdown.push(input.value);
+            click(".of-apply");
+        }
+
+        return result;
+    }, start) as Promise<Result>;
+}
+
+const same = (value: string) => Array(6).fill(value);
+
+// Markdown that has to come back exactly, and where its links go
+const markdowns: [string, ...string[]][] = [
+    // Encoded addresses without a page
+    ["[x](#a%0Ab)", "#a%0Ab"],
+    ["[x](#%2541)", "#%2541"],
+    [
+        "[x](#%250A%250A%253Cx-a%253E%253Cimg%20src=x%20onerror=hacked=1%253E%253C/x-a%253E)",
+        "#%250A%250A%253Cx-a%253E%253Cimg%20src=x%20onerror=hacked=1%253E%253C/x-a%253E"
+    ],
+    // Main page
+    ["[🏠](#)", "#"],
+    ["[↑](#)", "#"],
+    ["[Main Page](#)", "#"],
+    // Formatting after an address
+    ["[https://a.b/c](https://a.b/c)**. Note** this", "https://a.b/c"],
+    ["[https://a.b/c](https://a.b/c)*.*", "https://a.b/c"],
+    ["[https://a.b/c](https://a.b/c)~~,~~", "https://a.b/c"],
+    ["[https://a.b/c](https://a.b/c)[.](u)", "https://a.b/c", "u"],
+    ["[https://a.b/c](https://a.b/c).**b**", "https://a.b/c"],
+    ["[a@b.c](mailto:a@b.c)**. Note** this", "mailto:a@b.c"],
+    ["[a@b.c](mailto:a@b.c)*.*", "mailto:a@b.c"],
+    ["https://a.b/c. **Note** this", "https://a.b/c"],
+    // Backslashes
+    [
+        "[https://x.y/?ids\\[]=1,](https://x.y/?ids[]=1,)",
+        "https://x.y/?ids[]=1,"
+    ],
+    ["[**https://x.y/?a\\[]**,](u)", "u"],
+    ["https://x.y/?ids[]=1, 2", "https://x.y/?ids[]=1"],
+    // Punctuation around addresses
+    ["((https://a.b/p)).", "https://a.b/p"],
+    ["„https://a.b/p“", "https://a.b/p"],
+    ["»https://a.b/p«", "https://a.b/p"],
+    ["»https://a.b/p…«", "https://a.b/p"],
+    ["«https://a.b/p»", "https://a.b/p"],
+    ["『【《https://a.b/p》】』", "https://a.b/p"],
+    ["https://a.b/p、，．：；！？", "https://a.b/p"],
+    ["https://a.b/p؟ https://a.b/p।", "https://a.b/p", "https://a.b/p"],
+    ["https://a.b/（x）", "https://a.b/（x）"],
+    ["«『【《a@b.c", "mailto:a@b.c"],
+    ["„a@b.c“ »a@b.c«", "mailto:a@b.c", "mailto:a@b.c"],
+    ["(@b"],
+    ["http://”"],
+    // Emails that would be read in another way
+    ["[(a@b.c](mailto:(a@b.c)", "mailto:%28a@b.c"],
+    ["[a@b.c](a@b.c)", "a@b.c"],
+    ["[http://a@b.c](mailto:http://a@b.c)", "mailto:http://a@b.c"]
+];
+
+// HTML from an older wiki, its Markdown, and where its links go
+const saved: [string, string, ...string[]][] = [
+    ['<a href="#">🏠</a>', "[🏠](#)", "#"],
+    ['<a href="#">日本語</a>', "[日本語](#)", "#"],
+    [
+        '<a href="https://x.y/?ids[]=1,">https://x.y/?ids[]=1,</a>',
+        "[https://x.y/?ids\\[]=1,](https://x.y/?ids[]=1,)",
+        "https://x.y/?ids[]=1,"
+    ],
+    [
+        '<a href="https://a.b/x]">https://a.b/x]</a>',
+        "[https://a.b/x]](https://a.b/x])",
+        "https://a.b/x]"
+    ],
+    [
+        '<a href="https://a.b\\c">https://a.b\\c</a>',
+        "[https://a.b\\c](https://a.b\\c)",
+        "https://a.b\\c"
+    ],
+    [
+        '<a href="https://a.b/c">https://a.b/c</a><b>.</b>',
+        "[https://a.b/c](https://a.b/c)**.**",
+        "https://a.b/c"
+    ],
+    ["http://”`", "http://”\\`"]
+];
+
+test("Pages stay the same when applied often", async ({ page }) => {
+    await goto(page, "often");
+
+    for (const [markdown, ...hrefs] of markdowns) {
+        await test.step(markdown, async () => {
+            const result = await applyOften(page, { markdown });
+            expect(result.markdown).toEqual(
+                same(markdown.replace("mailto:(a", "mailto:%28a"))
+            );
+            expect(new Set(result.html.slice(1)).size).toBe(1);
+            expect(
+                result.hrefs.map((href) => href.replace(":(", ":%28"))
+            ).toEqual(hrefs);
+        });
+    }
+
+    for (const [html, markdown, ...hrefs] of saved) {
+        await test.step(html, async () => {
+            const result = await applyOften(page, { html: `<p>${html}</p>` });
+            expect(result.markdown).toEqual(same(markdown));
+            expect(result.html.at(-1)).toContain(
+                hrefs.length ? `href="${hrefs[0]}"` : html
+            );
+            expect(result.hrefs).toEqual(hrefs);
+        });
+    }
+
+    expect(await page.evaluate(() => "hacked" in window)).toBe(false);
+});
+
+test("Links to the main page can have any label", async ({ page }) => {
+    await goto(page, "often");
+    const { hrefs, markdown } = await applyOften(page, {
+        markdown: "[[|🏠]] [[|Main]]"
+    });
+    expect(hrefs).toEqual(["#", "#"]);
+    expect(markdown).toEqual(same("[🏠](#) [Main](#)"));
+});
+
+test("Line breaks in saved addresses are encoded", async ({ page }) => {
+    await goto(page, "often");
+    const { markdown, html } = await applyOften(page, {
+        html: '<p><a href="#a&#10;&#10;<x-a onclick=hacked=1>b</x-a>">x</a> <a href="#\u2028<x-a>c</x-a>">y</a></p>'
+    });
+    expect(markdown[0]).not.toMatch(/[\n\u2028]/);
+    expect(markdown).toEqual(same(markdown[0]));
+    expect(html.at(-1)).toContain("#a%0a%0a");
+    await expect(page.locator("article#often x-a")).toHaveCount(0);
+});
+
+test("Pasted links never turn into code", async ({ page }) => {
+    await goto(page, "often");
+    let payload = "\n\n<x-a><img src=x onerror=window.hacked=1></x-a>\n\n";
+    let links = "";
+    for (let i = 0; i < 6; i += 1) {
+        payload = encodeURIComponent(payload);
+        links += `<a href="#${payload}">link${i}</a> `;
+    }
+    const markdown = await page.evaluate((html) => {
+        const input = document.querySelector<HTMLTextAreaElement>(".of-input")!;
+        const event = new Event("paste", { cancelable: true });
+        Object.assign(event, {
+            clipboardData: {
+                getData: (type: string) => (type === "text/html" ? html : "")
+            }
+        });
+        input.value = "";
+        input.focus();
+        input.dispatchEvent(event);
+        return input.value;
+    }, links);
+    expect(markdown).toContain("link5");
+    const result = await applyOften(page, { markdown });
+    expect(result.markdown).toEqual(same(result.markdown[0]));
+    await expect(page.locator("article#often :is(img, x-a)")).toHaveCount(0);
+    expect(await page.evaluate(() => "hacked" in window)).toBe(false);
+});

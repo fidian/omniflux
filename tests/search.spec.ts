@@ -104,7 +104,7 @@ async function searchIn(page: Page, text: string) {
 test("Search finds words in all languages", async ({ page }) => {
     const search = await searchIn(
         page,
-        "日本語 東京2020 привет, Łódź naïve café né 한국어 हिन्दी ไทย עברית العربية ΟΔΟΣ οδοσποιία straße x² 𠮷野"
+        "日本語 東京2020 привет, Łódź naïve café né 한국어 हिन्दी ไทย עברית العربية ΟΔΟΣ οδοσποιία straße x² 𠮷野 žluťoučký"
     );
 
     for (const query of [
@@ -142,7 +142,7 @@ test("Search finds words in all languages", async ({ page }) => {
         expect(await search(query), query).toBe(tooShort);
     }
 
-    for (const query of ["日语", "при вот", "łodz", "abc"]) {
+    for (const query of ["日语", "при вот", "zlutoucky", "abc"]) {
         expect(await search(query), query).toBe("No results.");
     }
 });

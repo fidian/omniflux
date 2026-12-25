@@ -11,6 +11,7 @@ let editing = false; // Whether the editor is open or not
 /** @type {{ handle: FileSystemFileHandle, content: string } | null} */
 let autosaveFile = null; // The file and what it should contain. If truthy, autosave is enabled
 let autoput = false; // If truthy, WebDAV-based autosave is enabled
+let uploadAsked = false; // Whether the next upload is wanted without autoput
 /** @type {ReturnType<typeof setTimeout>} */
 let saveTimeout; // For showing the "saved" message
 /** @type {ReturnType<typeof setTimeout>} */
@@ -214,14 +215,15 @@ const id2Name = (id) =>
 
 /**
  * The reverse of id2Name, used for [[Page Title]] -> page-title
- * Removes accents from Latin letters, changes everything but letters and
- * digits to hyphens, consolidates hyphens. Allows periods for filenames. Marks
+ * Removes invisible characters and accents from Latin letters, changes
+ * everything but letters and digits to hyphens, consolidates hyphens. Allows periods for filenames. Marks
  * only stay on letters of other scripts, where they make a different letter.
  * @type {(name: string) => string}
  */
 const name2Id = (name) =>
     name
         .normalize("NFD")
+        .replace(/\p{DI}/gu, "")
         .replace(/([^\p{L}\p{M}]|\p{sc=Latn})\p{M}+/gu, "$1")
         .normalize()
         .toLowerCase()
@@ -229,20 +231,31 @@ const name2Id = (name) =>
         .trim()
         .replace(/ /g, "-");
 
-/**
- * Find the page ID that an address means. Browsers encode some characters, and
- * accents can be written in two ways. Prefer the exact ID.
- * @type {(id: string) => string}
- */
-const findId = (id) => {
-    let decoded = id;
-
+/** @type {(id: string) => string} */
+const decodeId = (id) => {
     try {
-        decoded = decodeURIComponent(id);
-    } catch {}
-
-    return [id, decoded, decoded.normalize()].find(getArticle) ?? decoded;
+        return decodeURIComponent(id);
+    } catch {
+        return id;
+    }
 };
+
+/**
+ * Find the ID of the page that an address means, if there is one. Browsers
+ * encode some characters, and accents can be written in two ways.
+ * @type {(id: string) => string | undefined}
+ */
+const findId = (id) =>
+    [id, decodeId(id), decodeId(id).normalize()].find(getArticle);
+
+/**
+ * Encode a character for use in an address.
+ * @type {(c: string) => string}
+ */
+const encodeChar = (c) =>
+    c < "\x80"
+        ? "%" + c.charCodeAt(0).toString(16).padStart(2, "0")
+        : encodeURIComponent(c);
 
 /**
  * Save has happened. Update flags, show toaster. Changes made while saving
@@ -355,6 +368,9 @@ const checkServer = async () => {
 };
 
 const autoputAction = async () => {
+    const asked = uploadAsked;
+    uploadAsked = false;
+
     try {
         let response;
 
@@ -363,11 +379,15 @@ const autoputAction = async () => {
         for (const conditional of [true, false]) {
             const { version, etag } = await checkServer();
 
+            // Turned off during the check
+            if (!autoput && !asked) return;
+
             if (
                 version !== serverVersion &&
                 !confirmOverwrite("on the server")
             ) {
                 waitingSaves.delete(autoputAction);
+                uploadAsked = false;
                 stopAutoput();
                 return;
             }
@@ -548,20 +568,11 @@ const inlineRule = (start, end) => {
 const trimUrl = (url) => {
     let depth = 0;
     let end = 0;
-
-    for (let i = 0; i < url.length; i += 1) {
-        const c = url[i];
-
-        if (
-            /[([（]/.test(c)
-                ? ++depth
-                : /[)\]）]/.test(c)
-                  ? depth && depth--
-                  : !/[.,:;!?'"”’»…。、，．：；！？」』】》]/.test(c)
-        ) {
-            end = i + 1;
-        }
-    }
+    url.replace(/(\p{Ps})|(\p{Pe})|[\P{P}/#%&*@_-]/gu, (c, open, close, i) => {
+        if (open) depth += 1;
+        if (!close || (depth && depth--)) end = i + c.length;
+        return "";
+    });
 
     return url.slice(0, end);
 };
@@ -571,11 +582,11 @@ const trimUrl = (url) => {
  * @type {(text: string, prefix?: string) => RecursiveContent}
  */
 const autolink = (text, prefix = "") => {
-    const start = prefix ? text.search(/[^("'“‘«（「『【《]/) : 0;
+    const start = prefix ? text.search(/[^\p{Ps}\p{Pi}\p{Pf}"']/u) : 0;
     const url = trimUrl(text.slice(start));
 
     // Only punctuation is left of the address
-    return /^(@|https?:\/\/$)|@$/i.test(url)
+    return /^(@|https?:\/\/$|[^@]+@$)/i.test(url)
         ? text
         : [
               text.slice(0, start),
@@ -708,12 +719,17 @@ const inlineRules = [
         inlineRule("\\[", "\\]\\(([^()]+(?:\\([^()]*\\)[^()]*)*|.+?)\\)"),
         (_, txt, _ticks, _plain, href) =>
             mdLink(txt, {
-                href: href.startsWith("#") ? "#" + findId(href.slice(1)) : href,
+                // Keep the address when no page matches. Decoding it again on
+                // every edit could turn it into something else.
+                href: href.startsWith("#")
+                    ? "#" + (findId(href.slice(1)) ?? href.slice(1))
+                    : href,
                 ...(href.startsWith("#") ? {} : linkAttributes),
                 ...(href.startsWith("data:") ? { download: txt } : {})
             })
     ],
-    [/(?<!\=["'])https?\:\/\/[^\s`]+/i, (url) => autolink(url)],
+    // A backslash ends addresses, because it can be an escape
+    [/(?<!\=["'])https?\:\/\/[^\s`\\]+/i, (url) => autolink(url)],
     [
         // Only try at the start of a word to stay fast with embedded files
         /(?<![^\s<>[\]`\\])[^\s<>[\]`\\]+@[^\s<>[\]`\\]+/,
@@ -973,16 +989,19 @@ const wrapWith = (mark) => (add, currentNode) =>
 const oneLine = (md) => md.replace(/\s*\n\s*/g, " ");
 
 /**
+ * Encode control characters and line breaks, which could start a new block.
+ * @type {(url: string) => string}
+ */
+const cleanUrl = (url) => url.replace(/[\0-\x1f\u2028\u2029]/g, encodeChar);
+
+/**
  * Encode an address when it would end early or start inline code.
  * @type {(url: string | null) => string}
  */
 const mdUrl = (url) =>
     /^[^()`]+(\([^()`]*\)[^()`]*)*$/.test(url || "")
-        ? /** @type {string} */ (url)
-        : (url || "").replace(
-              /[()`]/g,
-              (c) => "%" + c.charCodeAt(0).toString(16)
-          );
+        ? cleanUrl(url || "")
+        : cleanUrl(url || "").replace(/[()`]/g, encodeChar);
 
 /**
  * Make backticks that are longer than any in the content.
@@ -1022,36 +1041,41 @@ const html2MdConversions = [
             const href = getAttribute(currentNode, "href");
             const text = oneLine(html2Md(currentNode));
 
-            const id = href?.match(/^#(.*)/)?.[1];
+            const id = href?.match(/^#([^]*)/)?.[1];
 
             if (!href || !text) {
                 add(text);
-            } else if (id === name2Id(text)) {
+            } else if (id && id === name2Id(text)) {
                 add(`[[${text}]]`);
             } else if (id && id === name2Id(id)) {
                 add(`[[${id}|${text}]]`);
             } else {
                 // Autolinks continue until whitespace, without punctuation at
-                // the end. They have no escapes.
+                // the end. They have no escapes. Markdown for other elements
+                // would become part of the address.
                 const plain = currentNode.textContent;
                 let after = "";
-                let next = currentNode.nextSibling;
+                /** @type {ChildNode | null} */
+                let next = currentNode;
 
                 while (
-                    next &&
+                    (next = next.nextSibling) &&
                     next.nodeName !== "BR" &&
-                    !/[\s\p{L}]/u.test(after)
+                    !/\w|\s/.test(after)
                 ) {
-                    after += next.textContent || "x";
-                    next = next.nextSibling;
+                    after +=
+                        next.nodeType === Node.TEXT_NODE
+                            ? next.textContent
+                            : "x";
                 }
 
                 add(
-                    [plain, "mailto:" + plain].includes(href) &&
-                        /^(https?:\/\/[^\s`]+|[^\s<>[\]`\\]+@[^\s<>[\]`\\]+)$/i.test(
+                    href ===
+                        (/^https?:/i.test(plain) ? "" : "mailto:") + plain &&
+                        /^(https?:\/\/[^\s`\\]+|(?![@\p{Ps}\p{Pi}\p{Pf}"'])[^\s<>[\]`\\]+@[^\s<>[\]`\\]+)$/iu.test(
                             plain
                         ) &&
-                        /(^|\s)([("'“‘«（「『【《]*|\[)$/.test(
+                        /(^|\s)([^\P{Ps}[]|[\p{Pi}\p{Pf}"'])*\[?$/u.test(
                             currentNode.previousSibling?.textContent || ""
                         ) &&
                         trimUrl(plain + after.split(/\s/)[0]) === plain
@@ -1550,10 +1574,10 @@ const editPage = () => {
 
 const onLoad = () => {
     const hash = location.hash.slice(1);
-    const id = findId(hash);
+    const id = findId(hash) ?? decodeId(hash);
 
     // The CSS only shows a page when the address has its exact ID
-    if (getArticle(id) && id !== hash && id !== decodeURIComponent(hash)) {
+    if (getArticle(id) && id !== hash && id !== decodeId(hash)) {
         location.replace("#" + id);
         return;
     }
@@ -1632,9 +1656,8 @@ const articleList = (articles) => {
 const updateBrokenLinks = () => {
     const brokenLinks = [...querySelectorAll("article a[href^='#']")].filter(
         (a) =>
-            !getArticle(
-                findId(/** @type {string} */ (a.getAttribute("href")).slice(1))
-            )
+            findId(/** @type {string} */ (a.getAttribute("href")).slice(1)) ==
+            null
     );
     querySelector(".of-broken").innerHTML = linksToArticles(brokenLinks)
         .sort(sortArticleList)
@@ -1686,7 +1709,7 @@ const saveEdits = () => {
         currentId = "";
     }
 
-    location.hash = currentId;
+    location.hash = "#" + currentId;
     doneEditing();
     solidifyState();
 };
@@ -1747,8 +1770,14 @@ const saveFile = (name, dataUrl, isImage) => {
             true
         )
     );
-    location.hash = id;
+    location.hash = "#" + id;
     solidifyState();
+};
+
+// Upload when asked to, even with automatic uploads turned off
+const upload = () => {
+    uploadAsked = true;
+    queueSave(autoputAction);
 };
 
 const detectWebDAV = async () => {
@@ -1815,8 +1844,8 @@ on(".of-autoput", "click", () => {
 
     if (autoput) {
         queueSave(autoputAction);
-    } else {
-        // An upload that is running will finish
+    } else if (!uploadAsked) {
+        // An upload that is being sent will finish
         waitingSaves.delete(autoputAction);
     }
 });
@@ -1827,7 +1856,7 @@ on(".of-cancel", "click", cancelEditing);
 // Save edits
 on(".of-apply", "click", saveEdits);
 
-on(".of-put", "click", () => queueSave(autoputAction));
+on(".of-put", "click", upload);
 
 on(
     inputEl,
@@ -1849,11 +1878,7 @@ on(
                         ? attr.value
                               .replace(/[\0-\x1f]/g, "")
                               .trim()
-                              .replace(/[\s()<>[\]\\`|]/g, (c) =>
-                                  c < "\x80"
-                                      ? "%" + c.charCodeAt(0).toString(16)
-                                      : encodeURIComponent(c)
-                              )
+                              .replace(/[\s()<>[\]\\`|]/g, encodeChar)
                         : plainLabel(attr.value);
                 }
 
@@ -1990,7 +2015,7 @@ on(".of-change-id", "click", () => {
         alert("The main page can't change its ID.");
     } else {
         const newId = prompt(
-            "This updates all links to this page.\n\nNew page ID:",
+            "This updates all links to this page and transclusions of it.\n\nNew page ID:",
             currentId
         );
 
@@ -2013,7 +2038,7 @@ on(".of-change-id", "click", () => {
                     el.dataset.ofTransclude = /** @type {string} */ (
                         el.dataset.ofTransclude
                     ).replace(
-                        /\[href=(["'])(?:\\.|[^\\"'])*\1\]|(["'])(?:\\.|.)*?\2|\\.|#(?:\\[\da-f]{1,6}\s?|\\.|[-\w]|[^\0-\x7f])+/gis,
+                        /\[href=(["'])(?:\\.|[^\\"'])*\1\]|(["'])(?:\\[^]|[^\\])*?\2|\\.|#(?:\\[\da-f]{1,6}\s?|\\.|[-\w]|[^\0-\x7f])+/gi,
                         (part) =>
                             CSS.supports(`selector(${part})`) &&
                             link.matches(part)
@@ -2024,7 +2049,7 @@ on(".of-change-id", "click", () => {
                     );
                 });
                 currentId = newId;
-                location.hash = newId;
+                location.hash = "#" + newId; // The ID can start with a #
                 solidifyState();
             }
         }
@@ -2088,9 +2113,9 @@ on(".of-upload", "click", () => {
                     );
                     // Browsers only have crypto.subtle on https and localhost.
                     // Use a random ID without it.
-                    const hashBuffer = crypto.subtle
-                        ? await crypto.subtle.digest("SHA-256", bytes)
-                        : crypto.getRandomValues(new Uint8Array(32));
+                    const hashBuffer =
+                        (await crypto.subtle?.digest("SHA-256", bytes)) ??
+                        crypto.getRandomValues(new Uint8Array(32));
                     const hashArray = Array.from(new Uint8Array(hashBuffer));
                     const hashHex = hashArray
                         .map((b) => b.toString(16).padStart(2, "0"))
@@ -2233,7 +2258,7 @@ on(
                     preventDefault();
 
                     if (webdav && !editing) {
-                        queueSave(autoputAction);
+                        upload();
                     }
                 }
             }

@@ -58,7 +58,11 @@ const changed: [string, string][] = [
     ['#old-id a[href="#old-id"]@title', '#new a[href="#new"]@title'],
     ["#old-id a[href='#old-id']", '#new a[href="#new"]'],
     ["#\\6f ld-id p", "#new p"],
-    ["#\\00006fld\\-id", "#new"]
+    ["#\\00006fld\\-id", "#new"],
+    ["#\\6F ld-id p", "#new p"],
+    ['a[HREF="#old-id"]', 'a[href="#new"]'],
+    // Quoted text can have line breaks
+    ['[title="a\\\n#old-id"], #old-id', '[title="a\\\n#old-id"], #new']
 ];
 const unchanged = [
     "#old-id-2",
@@ -159,4 +163,18 @@ test("Changing a page ID updates nested copies", async ({ page }) => {
         "data-of-transclude",
         "#new p"
     );
+});
+
+test("Selectors with many backslashes are quick", async ({ page }) => {
+    const selector = `[title="${"\\".repeat(5001)}`;
+    await setUp(page, "old-id", [selector, "#old-id"]);
+    await changeId(page, "new");
+    expect(await selectorsOf(page)).toEqual([selector, "#new"]);
+});
+
+test("Pages with an ID that starts with # are shown", async ({ page }) => {
+    await setUp(page, "old-id", ["#old-id p"]);
+    await changeId(page, "#h");
+    await expect(page.locator("article[id='#h']")).toBeVisible();
+    await expect(page.locator("article#user > x-a")).toHaveText("Text");
 });

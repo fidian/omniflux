@@ -379,6 +379,42 @@ test.describe("Uploading", () => {
         expect(await hasFlag(page, "dirty")).toBe(true);
     });
 
+    for (const pressUpload of [false, true]) {
+        test(`turning automatic uploads off during the check ${pressUpload ? "keeps a requested upload" : "stops the upload"}`, async ({
+            page
+        }) => {
+            const wiki = await serve();
+            await open(page, wiki.url);
+            let checks = 0;
+            let release = () => {};
+            const held = new Promise<void>((resolve) => (release = resolve));
+            await page.route("**/*", async (route) => {
+                if (route.request().method() === "HEAD") {
+                    checks += 1;
+                    await held;
+                }
+                await route.continue();
+            });
+            await addPage(page, "one");
+            await click(page, ".of-autoput");
+            await expect.poll(() => checks).toBe(1);
+            // Waits for the first one
+            if (pressUpload) await click(page, ".of-put");
+            await click(page, ".of-autoput");
+            release();
+
+            if (pressUpload) {
+                await expect.poll(() => wiki.content).toContain("Text of one");
+                await expect.poll(() => hasFlag(page, "dirty")).toBe(false);
+            }
+
+            await page.waitForTimeout(300);
+            expect(wiki.requests).toBe(pressUpload ? 1 : 0);
+            expect(await hasFlag(page, "dirty")).toBe(!pressUpload);
+            expect(await hasFlag(page, "autoput")).toBe(false);
+        });
+    }
+
     test("continues with waiting changes after a failure", async ({ page }) => {
         const wiki = await serve();
         let release = () => {};

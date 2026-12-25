@@ -32,6 +32,10 @@ const ids: [string, string][] = [
     ["שָׁלוֹם", "שָׁלוֹם".normalize()],
     ["مرحبا", "مرحبا"],
     ["1\uFE0F\u20E3 One", "1-one"],
+    // Invisible characters are left out
+    ["\u3164a\u115Fb\u00ADc\uFEFF", "abc"],
+    ["می\u200Cخواهم", "میخواهم"],
+    ["क्\u200Dष", "क्ष"],
     // Nothing to make an ID from
     ["!!!", "!!!"],
     ["😀", "😀"],
@@ -157,4 +161,35 @@ test("New pages have a title with capitals in all languages", async ({
         await hashNavigate(page, id);
         await expect(page.locator(".of-input")).toHaveValue(`# ${title}\n\n`);
     }
+});
+
+test("Addresses prefer the page with exactly that ID", async ({ page }) => {
+    await goto(page, "links");
+    await apply(page, "x");
+    await page.evaluate(() => {
+        for (const id of ["a b", "a%20b", "e\u0301"]) {
+            const article = document.createElement("article");
+            article.id = id;
+            article.textContent = id;
+            document.querySelector(".of-articles")!.append(article);
+        }
+    });
+    await page.click(".of-edit");
+    await apply(
+        page,
+        "[1](#a%20b) [2](#a%2520b) [3](#a b) [4](#e\u0301) [5](#e%CC%81)"
+    );
+    expect(await hrefs(page, "links")).toEqual([
+        "#a%20b",
+        "#a%20b",
+        "#a b",
+        "#e\u0301",
+        "#e\u0301"
+    ]);
+    await expect(page.locator(".of-broken a[href='#links'] + ul")).toHaveCount(
+        0
+    );
+    await hashNavigate(page, "e\u0301");
+    await expect(page.locator("article[id='e\u0301']")).toBeVisible();
+    await expect(page.locator(".of-input")).toBeHidden();
 });
