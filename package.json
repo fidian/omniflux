@@ -21,7 +21,7 @@
         "@types/wicg-file-system-access": "^2023.10.7",
         "html-minifier-next": "^9.1.4",
         "jsdom": "^31.3.0",
-        "nestedtext": "^1.2.0",
+        "nestedtext": "^1.4.0",
         "zod": "^4.6.7"
     },
     "overrides": {
